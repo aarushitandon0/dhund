@@ -1,0 +1,59 @@
+{
+  "note": "Three short Delhi trips, straight line 3-5 km, fastest road route <= 7 km.",
+  "trips": [
+    {
+      "id": 1,
+      "pickup_name": "Karol Bagh",
+      "pickup": [
+        28.6514,
+        77.1907
+      ],
+      "drop_name": "Connaught Place",
+      "drop": [
+        28.6315,
+        77.2167
+      ],
+      "straight_line_m": 3366.7,
+      "fastest_road_m": 4490.0,
+      "fastest_time_s": 610.1,
+      "pickup_node": 84062,
+      "drop_node": 41
+    },
+    {
+      "id": 2,
+      "pickup_name": "Paharganj",
+      "pickup": [
+        28.6448,
+        77.2167
+      ],
+      "drop_name": "India Gate",
+      "drop": [
+        28.6129,
+        77.2295
+      ],
+      "straight_line_m": 3760.7,
+      "fastest_road_m": 4627.0,
+      "fastest_time_s": 572.0,
+      "pickup_node": 42592,
+      "drop_node": 211
+    },
+    {
+      "id": 3,
+      "pickup_name": "Lajpat Nagar",
+      "pickup": [
+        28.5677,
+        77.2433
+      ],
+      "drop_name": "Hauz Khas",
+      "drop": [
+        28.5494,
+        77.2001
+      ],
+      "straight_line_m": 4684.2,
+      "fastest_road_m": 6798.2,
+      "fastest_time_s": 780.9,
+      "pickup_node": 6397,
+      "drop_node": 10054
+    }
+  ]
+}

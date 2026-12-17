@@ -1,0 +1,40 @@
+{
+  "trips": [
+    {
+      "pickup_name": "Hazratganj",
+      "pickup": [
+        26.8467,
+        80.9462
+      ],
+      "drop_name": "Gomti Nagar (near Lohia Park)",
+      "drop": [
+        26.8567,
+        80.985
+      ],
+      "straight_line_m": 4006.6,
+      "fastest_road_m": 4980.5,
+      "fastest_time_s": 620.3,
+      "pickup_node": 588,
+      "drop_node": 3457,
+      "id": 1
+    },
+    {
+      "pickup_name": "Hazratganj",
+      "pickup": [
+        26.8467,
+        80.9462
+      ],
+      "drop_name": "Mahanagar",
+      "drop": [
+        26.876,
+        80.927
+      ],
+      "straight_line_m": 3773.9,
+      "fastest_road_m": 4439.0,
+      "fastest_time_s": 503.3,
+      "pickup_node": 588,
+      "drop_node": 11260,
+      "id": 2
+    }
+  ]
+}

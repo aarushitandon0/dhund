@@ -1,0 +1,28 @@
+{
+  "definition": "B",
+  "label": "mapped fuel station or pharmacy, hours not confirmed",
+  "suggestions": [
+    {
+      "lat": 28.569661,
+      "lon": 77.202334,
+      "road_name": "Mahatma Gandhi Marg",
+      "road_type": "primary",
+      "trips_fixed": 6,
+      "share_of_trips": 0.02
+    },
+    {
+      "lat": 28.663317,
+      "lon": 77.181081,
+      "road_name": "New Rohtak Road",
+      "road_type": "tertiary",
+      "trips_fixed": 4,
+      "share_of_trips": 0.0133
+    }
+  ],
+  "trips_total": 300,
+  "trips_routed": 300,
+  "trips_with_over_limit_stretch": 274,
+  "over_limit_stretches": 385,
+  "L": 1500,
+  "method": "300 simulated trips (seed 42), 3-5 km straight line, fastest routes, definition B reset nodes, 1500 m limit"
+}

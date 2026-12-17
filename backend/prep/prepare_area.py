@@ -9,6 +9,7 @@ Run:  .venv/Scripts/python backend/prep/prepare_area.py
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import heapq
 import json
@@ -24,6 +25,11 @@ from shapely.ops import unary_union
 
 # Bounding box in osmnx 2.x order: (left, bottom, right, top) = (west, south, east, north)
 BBOX = (77.15, 28.54, 77.29, 28.68)
+# Named areas; Delhi is the default and keeps writing into backend/data/ itself.
+AREAS = {
+    "delhi": BBOX,
+    "lucknow": (80.90, 26.80, 81.02, 26.90),
+}
 
 # ASSUMPTION: two-wheeler speeds in km/h by OSM `highway` tag. Ignored `maxspeed`.
 SPEED_KMH = {
@@ -73,10 +79,10 @@ def first_tag(value):
 # --------------------------------------------------------------------------- roads
 
 
-def download_roads():
+def download_roads(bbox=BBOX):
     ox.settings.use_cache = True
     print("Downloading drive network from OpenStreetMap ...", flush=True)
-    G = ox.graph_from_bbox(BBOX, network_type="drive", simplify=True)
+    G = ox.graph_from_bbox(bbox, network_type="drive", simplify=True)
     print(f"  downloaded: {len(G.nodes)} nodes, {len(G.edges)} edges", flush=True)
     return G
 
@@ -211,9 +217,9 @@ def densify(H, ll_of):
 # --------------------------------------------------------------------------- stops
 
 
-def download_stops():
+def download_stops(bbox=BBOX):
     print("Downloading hospitals, fuel and pharmacies ...", flush=True)
-    gdf = ox.features_from_bbox(BBOX, tags={"amenity": ["hospital", "fuel", "pharmacy"]})
+    gdf = ox.features_from_bbox(bbox, tags={"amenity": ["hospital", "fuel", "pharmacy"]})
     stops = []
     for (element, osm_id), row in gdf.iterrows():
         geom = row.geometry
@@ -329,10 +335,25 @@ def dist_to_nearest_stop(adj, reset):
 # --------------------------------------------------------------------------- main
 
 
-def main():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Prepare Dhundh map data for one area.")
+    parser.add_argument(
+        "--area", default="delhi",
+        help="area name: delhi (default), lucknow, or any name together with --bbox",
+    )
+    parser.add_argument(
+        "--bbox", nargs=4, type=float, metavar=("LEFT", "BOTTOM", "RIGHT", "TOP"), default=None,
+        help="bounding box in lon/lat order; defaults to the named area's box",
+    )
+    args = parser.parse_args(argv)
+    bbox = tuple(args.bbox) if args.bbox else AREAS.get(args.area, BBOX)
+    area = args.area
+    is_delhi = area == "delhi" and bbox == BBOX
+    data_dir = DATA_DIR if is_delhi else DATA_DIR / area
+    data_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Area: {area}, bbox {bbox}, output {data_dir}", flush=True)
 
-    G = download_roads()
+    G = download_roads(bbox)
     G = drop_motorways(G)
     G = largest_scc(G)
 
@@ -350,7 +371,7 @@ def main():
             lon, lat = to_ll.transform(coords[i][0], coords[i][1])
             latlon[i] = (lat, lon)
 
-    stops = download_stops()
+    stops = download_stops(bbox)
     print_stop_counts(stops)
 
     counting = [s for s in stops if s["counts"]]
@@ -390,7 +411,7 @@ def main():
     ]
     graph_doc = {
         "meta": {
-            "bbox": list(BBOX),
+            "bbox": list(bbox),
             "bbox_order": "left, bottom, right, top (lon, lat)",
             "speed_kmh": SPEED_KMH,
             "default_speed_kmh": DEFAULT_SPEED_KMH,
@@ -403,11 +424,11 @@ def main():
         "nodes": nodes_out,
         "adj": adj_out,
     }
-    graph_path = DATA_DIR / "graph.json.gz"
+    graph_path = data_dir / "graph.json.gz"
     with gzip.open(graph_path, "wt", encoding="utf-8") as f:
         json.dump(graph_doc, f, separators=(",", ":"))
 
-    road_path = DATA_DIR / "node_road.json.gz"
+    road_path = data_dir / "node_road.json.gz"
     with gzip.open(road_path, "wt", encoding="utf-8") as f:
         json.dump(node_road, f, separators=(",", ":"))
 
@@ -426,63 +447,66 @@ def main():
         }
         for s in stops
     ]
-    stops_path = DATA_DIR / "stops.geojson"
+    stops_path = data_dir / "stops.geojson"
     stops_path.write_text(
         json.dumps({"type": "FeatureCollection", "features": stop_features}, ensure_ascii=False),
         encoding="utf-8",
     )
 
     # ---- roads_blindspot.geojson
-    # Group the intersection-split edges back into whole OSM roads (by way id),
-    # union them, and simplify the result to about 10 m.
-    print("Writing blind-spot roads ...", flush=True)
-    groups: dict[tuple, list[dict]] = {}
-    for e in orig_edges:
-        if len(e["pts"]) >= 2:
-            groups.setdefault((e["osmid"], e["highway"], e["name"]), []).append(e)
-
-    def to_ll_coords(coords_xy):
-        out = []
-        for x, y in coords_xy:
-            lon, lat = to_ll.transform(x, y)
-            # 5 decimals is about 1 m, enough for a map simplified to 10 m
-            out.append([round(lon, 5), round(lat, 5)])
-        return out
-
+    # Delhi only: Lucknow (and other extra areas) skip the blind-spot road file.
+    roads_path = None
     road_features = []
-    for (_osmid, hw, name), edges in groups.items():
-        lines = [LineString(e["pts"]) for e in edges if LineString(e["pts"]).length > 0]
-        if not lines:
-            continue
-        merged = unary_union(lines).simplify(SIMPLIFY_M, preserve_topology=False)
-        if merged.is_empty:
-            continue
-        parts = list(merged.geoms) if merged.geom_type.startswith("Multi") else [merged]
-        parts = [p for p in parts if p.geom_type == "LineString" and len(p.coords) >= 2]
-        if not parts:
-            continue
-        dist_m = max(dist[n] for e in edges for n in e["nodes"])
-        if not math.isfinite(dist_m):
-            dist_m = -1.0
-        props = {"dist_m": round(dist_m, 1), "highway": hw}
-        if name:
-            props["name"] = name
-        if len(parts) == 1:
-            geom = {"type": "LineString", "coordinates": to_ll_coords(parts[0].coords)}
-        else:
-            geom = {
-                "type": "MultiLineString",
-                "coordinates": [to_ll_coords(p.coords) for p in parts],
-            }
-        road_features.append({"type": "Feature", "geometry": geom, "properties": props})
-    roads_path = DATA_DIR / "roads_blindspot.geojson"
-    roads_path.write_text(
-        json.dumps({"type": "FeatureCollection", "features": road_features}, separators=(",", ":")),
-        encoding="utf-8",
-    )
+    if area == "delhi":
+        # Group the intersection-split edges back into whole OSM roads (by way id),
+        # union them, and simplify the result to about 10 m.
+        print("Writing blind-spot roads ...", flush=True)
+        groups: dict[tuple, list[dict]] = {}
+        for e in orig_edges:
+            if len(e["pts"]) >= 2:
+                groups.setdefault((e["osmid"], e["highway"], e["name"]), []).append(e)
+
+        def to_ll_coords(coords_xy):
+            out = []
+            for x, y in coords_xy:
+                lon, lat = to_ll.transform(x, y)
+                # 5 decimals is about 1 m, enough for a map simplified to 10 m
+                out.append([round(lon, 5), round(lat, 5)])
+            return out
+
+        for (_osmid, hw, name), edges in groups.items():
+            lines = [LineString(e["pts"]) for e in edges if LineString(e["pts"]).length > 0]
+            if not lines:
+                continue
+            merged = unary_union(lines).simplify(SIMPLIFY_M, preserve_topology=False)
+            if merged.is_empty:
+                continue
+            parts = list(merged.geoms) if merged.geom_type.startswith("Multi") else [merged]
+            parts = [p for p in parts if p.geom_type == "LineString" and len(p.coords) >= 2]
+            if not parts:
+                continue
+            dist_m = max(dist[n] for e in edges for n in e["nodes"])
+            if not math.isfinite(dist_m):
+                dist_m = -1.0
+            props = {"dist_m": round(dist_m, 1), "highway": hw}
+            if name:
+                props["name"] = name
+            if len(parts) == 1:
+                geom = {"type": "LineString", "coordinates": to_ll_coords(parts[0].coords)}
+            else:
+                geom = {
+                    "type": "MultiLineString",
+                    "coordinates": [to_ll_coords(p.coords) for p in parts],
+                }
+            road_features.append({"type": "Feature", "geometry": geom, "properties": props})
+        roads_path = data_dir / "roads_blindspot.geojson"
+        roads_path.write_text(
+            json.dumps({"type": "FeatureCollection", "features": road_features}, separators=(",", ":")),
+            encoding="utf-8",
+        )
 
     # ---- licence note
-    lic = DATA_DIR / "LICENSE-DATA.md"
+    lic = data_dir / "LICENSE-DATA.md"
     lic.write_text(
         "# Data licence\n\n"
         "The map data in this folder comes from OpenStreetMap.\n\n"
@@ -494,12 +518,15 @@ def main():
     # ---- report
     n_edges = sum(len(a) for a in adj)
     print("\nOutput files:")
-    for p in (graph_path, road_path, stops_path, roads_path, lic):
+    for p in (graph_path, road_path, stops_path, lic, roads_path):
+        if p is None:
+            continue
         size = p.stat().st_size
         print(f"  {p.name}: {size / 1024:.0f} KB ({size / (1024 * 1024):.2f} MB)")
     print(f"\nNodes: {len(nodes_out)}")
     print(f"Directed edges: {n_edges}")
-    print(f"Original (non-densified) roads: {len(road_features)}")
+    if area == "delhi":
+        print(f"Original (non-densified) roads: {len(road_features)}")
 
 
 if __name__ == "__main__":

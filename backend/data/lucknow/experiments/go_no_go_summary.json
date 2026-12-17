@@ -1,0 +1,75 @@
+{
+  "trips": [
+    1,
+    2
+  ],
+  "limits": [
+    4000,
+    3000,
+    2000,
+    1500,
+    1000,
+    800,
+    600,
+    500
+  ],
+  "definitions": {
+    "A": {
+      "counting_stops": 131,
+      "reset_nodes": 2601,
+      "passing": [
+        {
+          "trip_id": 2,
+          "limit_m": 2000,
+          "longest_gap_m": 1850.0,
+          "extra_min": 3.7
+        },
+        {
+          "trip_id": 2,
+          "limit_m": 1500,
+          "longest_gap_m": 1275.0,
+          "extra_min": 5.7
+        }
+      ],
+      "smallest_feasible_limit_m": 1000
+    },
+    "B": {
+      "counting_stops": 172,
+      "reset_nodes": 3406,
+      "passing": [
+        {
+          "trip_id": 2,
+          "limit_m": 1500,
+          "longest_gap_m": 1200.0,
+          "extra_min": 4.7
+        },
+        {
+          "trip_id": 2,
+          "limit_m": 1000,
+          "longest_gap_m": 925.0,
+          "extra_min": 5.8
+        }
+      ],
+      "smallest_feasible_limit_m": 1000
+    },
+    "C": {
+      "counting_stops": 155,
+      "reset_nodes": 3118,
+      "passing": [
+        {
+          "trip_id": 2,
+          "limit_m": 1500,
+          "longest_gap_m": 1200.0,
+          "extra_min": 4.7
+        },
+        {
+          "trip_id": 2,
+          "limit_m": 1000,
+          "longest_gap_m": 925.0,
+          "extra_min": 5.8
+        }
+      ],
+      "smallest_feasible_limit_m": 1000
+    }
+  }
+}

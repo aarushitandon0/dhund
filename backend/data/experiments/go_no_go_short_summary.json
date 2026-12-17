@@ -1,0 +1,39 @@
+{
+  "trips": [
+    1,
+    2,
+    3
+  ],
+  "limits": [
+    4000,
+    3000,
+    2000,
+    1500,
+    1000,
+    800,
+    600,
+    500
+  ],
+  "half_gap_factor": 0.55,
+  "extra_time_budget_min": 6.0,
+  "definitions": {
+    "A": {
+      "counting_stops": 181,
+      "reset_nodes": 3226,
+      "passing": [],
+      "smallest_feasible_limit_m": 1000
+    },
+    "B": {
+      "counting_stops": 433,
+      "reset_nodes": 6763,
+      "passing": [],
+      "smallest_feasible_limit_m": 600
+    },
+    "C": {
+      "counting_stops": 305,
+      "reset_nodes": 4981,
+      "passing": [],
+      "smallest_feasible_limit_m": 1000
+    }
+  }
+}

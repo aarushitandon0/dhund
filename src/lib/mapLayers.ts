@@ -21,12 +21,12 @@ export function lineFC(coords: LngLat[]): FeatureCollection<LineString> {
   };
 }
 
-export function stopsFC(stops: Stop[]): FeatureCollection<Point> {
+export function stopsFC(stops: (Stop & { hoursConfirmed?: boolean })[]): FeatureCollection<Point> {
   return {
     type: 'FeatureCollection',
     features: stops.map((s) => ({
       type: 'Feature',
-      properties: { id: s.id, name: s.name, kind: s.kind },
+      properties: { id: s.id, name: s.name, kind: s.kind, hoursConfirmed: Boolean(s.hoursConfirmed) },
       geometry: { type: 'Point', coordinates: s.coord },
     })),
   };
@@ -58,7 +58,7 @@ export const LAYERS = {
   fastestGap: ['fastest-gap-glow', 'fastest-gap-line'],
   dhundh: ['dhundh-glow', 'dhundh-line'],
   dhundhGap: ['dhundh-gap-glow', 'dhundh-gap-line'],
-  stops: ['stops-glow', 'stops-dot'],
+  stops: ['stops-glow', 'stops-dot', 'stops-ring'],
 } as const;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -166,15 +166,19 @@ export function addDhundhLayers(
     } as maplibregl.LayerSpecification);
   }
 
-  // fastest route in --mist, its longest gap in --gap
-  addLineLayers(map, IDS.fastest, 'fastest-line', 'fastest-glow', COLORS.mist, [2.4, 4, 5.6], { glowOpacity: 0.14, lineOpacity: 0.85 });
+  // fastest route: thin dashed --mist line, its longest gap solid in --gap
+  addLineLayers(map, IDS.fastest, 'fastest-line', 'fastest-glow', COLORS.mist, [2, 3.2, 4.4], {
+    glowOpacity: 0.1,
+    lineOpacity: 0.8,
+    dash: [2.4, 2],
+  });
   addLineLayers(map, IDS.fastestGap, 'fastest-gap-line', 'fastest-gap-glow', COLORS.gap, [3.6, 6, 8], { glowOpacity: 0.45, lineOpacity: 1 });
 
-  // Dhundh's route in --sky, its longest gap in --gap
-  addLineLayers(map, IDS.dhundh, 'dhundh-line', 'dhundh-glow', COLORS.sky, [2.8, 4.8, 6.6], { glowOpacity: 0.3, lineOpacity: 1 });
+  // selected Dhundh route: thick glowing --sky line, its longest gap in --gap when shown
+  addLineLayers(map, IDS.dhundh, 'dhundh-line', 'dhundh-glow', COLORS.sky, [3.4, 5.6, 7.4], { glowOpacity: 0.4, lineOpacity: 1 });
   addLineLayers(map, IDS.dhundhGap, 'dhundh-gap-line', 'dhundh-gap-glow', COLORS.gap, [4, 6.4, 8.4], { glowOpacity: 0.5, lineOpacity: 1 });
 
-  // mapped stops: amber dots with a soft glow
+  // mapped stops: bigger ember dots when hours are confirmed, hollow ring when not
   if (!map.getLayer('stops-glow')) {
     map.addLayer({
       id: 'stops-glow',
@@ -193,12 +197,29 @@ export function addDhundhLayers(
       id: 'stops-dot',
       type: 'circle',
       source: IDS.stops,
+      filter: ['==', ['get', 'hoursConfirmed'], true],
       paint: {
         'circle-color': COLORS.ember,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2.6, 14, 4.2, 17, 6],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3.4, 14, 5.4, 17, 7.4],
         'circle-stroke-color': COLORS.night,
         'circle-stroke-width': 1.2,
         'circle-opacity': 1,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer('stops-ring')) {
+    map.addLayer({
+      id: 'stops-ring',
+      type: 'circle',
+      source: IDS.stops,
+      filter: ['!=', ['get', 'hoursConfirmed'], true],
+      paint: {
+        'circle-color': 'rgba(0,0,0,0)',
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2.6, 14, 4, 17, 5.4],
+        'circle-stroke-color': COLORS.ember,
+        'circle-stroke-width': 1.6,
+        'circle-stroke-opacity': 0.95,
+        'circle-opacity': 0,
       },
     } as maplibregl.LayerSpecification);
   }

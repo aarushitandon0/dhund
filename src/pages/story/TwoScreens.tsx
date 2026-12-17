@@ -29,13 +29,13 @@ interface OptionPlan {
   rider: RiderSnapshot;
 }
 
-function ExampleBadge() {
+function RealBadge() {
   return (
     <span
       className="mono-label whitespace-nowrap rounded-full border border-white/15 px-2 py-0.5 text-[9px] text-mist/75"
-      aria-label="Example values"
+      aria-label="Real route, Lucknow"
     >
-      Example
+      Real route · Lucknow
     </span>
   );
 }
@@ -195,16 +195,16 @@ function CustomerRoutePreview({ plan }: { plan: RoutePlan }) {
 
 const PHONE_WIDTH = 'max-w-[300px] sm:max-w-[330px] lg:max-w-[352px]';
 
-function RiderExamplePhone({ plan, rider }: { plan: RoutePlan; rider: RiderSnapshot }) {
+function RiderPhoneMock({ plan, rider }: { plan: RoutePlan; rider: RiderSnapshot }) {
   const dist = Math.round(rider.distanceToNextStopM / 10) * 10;
   const pct = Math.round(rider.progress * 100);
   return (
-    <PhoneFrame widthClass={PHONE_WIDTH} label="Rider phone mock-up: next mapped stop, example values">
+    <PhoneFrame widthClass={PHONE_WIDTH} label="Rider phone mock-up: next mapped stop, real mapped route">
       <div className="flex h-full flex-col bg-night text-frost">
         <StatusBar time={plan.departureLabel.replace(' AM', '').replace(' PM', '')} />
-        <div className="flex items-center justify-between px-5 pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-5 pt-6">
           <span className="mono-label whitespace-nowrap text-[9.5px] text-mist/70">Rider view</span>
-          <ExampleBadge />
+          <RealBadge />
         </div>
 
         {/* top half: small dark map snippet of Dhundh's route near the rider */}
@@ -244,15 +244,15 @@ function RiderExamplePhone({ plan, rider }: { plan: RoutePlan; rider: RiderSnaps
   );
 }
 
-function CustomerExamplePhone({ plan }: { plan: RoutePlan }) {
+function CustomerPhoneMock({ plan }: { plan: RoutePlan }) {
   const extra = Math.max(0, Math.round(plan.extraMinutes));
   return (
-    <PhoneFrame widthClass={PHONE_WIDTH} label="Customer phone mock-up: arrival time and route preview, example values">
+    <PhoneFrame widthClass={PHONE_WIDTH} label="Customer phone mock-up: arrival time and route preview, real mapped route">
       <div className="flex h-full flex-col bg-night text-frost">
         <StatusBar time={plan.departureLabel.replace(' AM', '').replace(' PM', '')} />
-        <div className="flex items-center justify-between px-5 pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-5 pt-6">
           <span className="mono-label whitespace-nowrap text-[9.5px] text-mist/70">Customer view</span>
-          <ExampleBadge />
+          <RealBadge />
         </div>
 
         {/* small route preview */}
@@ -267,8 +267,11 @@ function CustomerExamplePhone({ plan }: { plan: RoutePlan }) {
               {formatClock(plan.arrivalMin)}
             </div>
             <p className="mt-3 text-[0.95rem] leading-snug text-frost">
-              Foggy morning. <span className="text-sky">{extra === 0 ? 'No extra time' : `${extra} extra ${extra === 1 ? 'minute' : 'minutes'}`}</span>{' '}
-              for a route with more places to stop.
+              Foggy morning.{' '}
+              <span className="text-sky">
+                {extra === 0 ? 'Same arrival as the fastest route' : `${extra} min later than the fastest route`}
+              </span>
+              , for a route with more places to stop.
             </p>
           </div>
 
@@ -479,7 +482,7 @@ export default function TwoScreens() {
             <div ref={riderFloatRef} style={{ willChange: 'transform' }}>
               <div style={{ transform: 'rotate(4deg)' }}>
                 {plan && rider ? (
-                  <RiderExamplePhone plan={plan} rider={rider} />
+                  <RiderPhoneMock plan={plan} rider={rider} />
                 ) : (
                   <div className={`phone mx-auto w-full ${PHONE_WIDTH}`}>
                     <div className="phone-screen aspect-[9/18.5]" />
@@ -495,10 +498,10 @@ export default function TwoScreens() {
           </div>
 
           {/* gap slider between the phones */}
-          <div ref={sliderRef} className="order-2 w-full max-w-[300px] shrink-0 lg:mb-10 lg:w-[205px] lg:max-w-none">
-            <div className="flex items-center justify-between gap-2">
+          <div ref={sliderRef} className="order-2 w-full max-w-[300px] shrink-0 lg:mb-10 lg:w-[250px] lg:max-w-none">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="mono-label text-[10px] text-mist/75">Gap slider</span>
-              <ExampleBadge />
+              <RealBadge />
             </div>
             <p className="mt-2 text-[0.95rem] leading-snug text-frost">
               Never more than <span className="mono-num whitespace-nowrap text-sky">{formatLimit(limit)}</span> without a
@@ -538,7 +541,7 @@ export default function TwoScreens() {
             <div ref={custFloatRef} style={{ willChange: 'transform' }}>
               <div style={{ transform: 'rotate(-4deg)' }}>
                 {plan ? (
-                  <CustomerExamplePhone plan={plan} />
+                  <CustomerPhoneMock plan={plan} />
                 ) : (
                   <div className={`phone mx-auto w-full ${PHONE_WIDTH}`}>
                     <div className="phone-screen aspect-[9/18.5]" />
@@ -555,7 +558,7 @@ export default function TwoScreens() {
         </div>
 
         <p className="mono-label mt-12 text-center text-[10px] text-mist/70">
-          Example values · sample data · drag the slider to change the gap limit
+          Real mapped data · drag the slider. Rider position is simulated.
         </p>
       </div>
     </section>

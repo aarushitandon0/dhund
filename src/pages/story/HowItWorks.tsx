@@ -1,32 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { SampleTag } from '../../components/MapChrome';
+import * as maplibregl from 'maplibre-gl';
+import MapView from '../../components/MapView';
 import RouteLegend from '../../components/RouteLegend';
+import { formatSharePercent } from '../../data/api';
 import {
   formatGap,
   formatLimit,
   formatMinutes,
-  getBlindSpots,
+  getBlindSpotMaxM,
+  getBlindSpotSummary,
   getDefaultGapLimit,
+  getDelhiCityCenter,
   getGapLimits,
+  getPillLimits,
   getPlaces,
   getRouteStops,
   getRoutes,
-  getStopRoadRadiusM,
-  getStops,
 } from '../../data/dhundh';
-import type { BlindSpots, LngLat, RoutePlan } from '../../data/dhundh';
-import { easeOutCubic, lerp, morphLines, offsetPoint } from '../../lib/geo';
+import type { LngLat, RoutePlan } from '../../data/dhundh';
+import { easeOutCubic, lerp, morphLines } from '../../lib/geo';
+import { BLIND_BANDS, createBlindTileState, syncBlindTiles } from '../../lib/blindTiles';
 import { COLORS } from '../../lib/mapLayers';
 import { useIsMobile, useReducedMotion } from '../../lib/motion';
-import { distColor, makeProjector, pathOf, type Projector } from '../../lib/svgMap';
+import { makeProjector, pathOf, type Projector } from '../../lib/svgMap';
 
 gsap.registerPlugin(ScrollTrigger);
 
 const MAP_CREDIT = '© OpenStreetMap contributors';
 
 const DEFAULT_LIMIT = formatLimit(getDefaultGapLimit());
+const DELHI_SUMMARY = getBlindSpotSummary();
+const DELHI_SHARE_800 = formatSharePercent(DELHI_SUMMARY?.share_within_m['800'] ?? 0);
+const DELHI_SHARE_1500 = formatSharePercent(DELHI_SUMMARY?.share_within_m['1500'] ?? 0);
 
 const LAYERS = [
   {
@@ -45,12 +52,13 @@ const LAYERS = [
   {
     index: '03',
     title: 'The blind-spot map',
-    description: 'Every road is coloured by how far it is from the nearest place to stop.',
-    why: 'Then Dhundh suggests the one new rest point that would help the most trips.',
+    description: `Every road is coloured by how far it is from the nearest mapped place to stop. In Delhi, ${DELHI_SHARE_800} of road length is within 800 m of one, and ${DELHI_SHARE_1500} within 1.5 km.`,
+    why: `The longest no-stop road in Delhi is ${formatGap(getBlindSpotMaxM())} from the nearest mapped place to stop.`,
   },
 ] as const;
 
-const STOP_FOOTNOTE = `A stop is a hospital, or a fuel station or pharmacy mapped as open 24/7, within ${getStopRoadRadiusM()} m of the road.`;
+const STOP_FOOTNOTE =
+  'Stops: mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed). Map data © OpenStreetMap contributors.';
 
 // ---------------------------------------------------------------------------
 // Static SVG helpers
@@ -100,14 +108,14 @@ function Readout({ rows }: { rows: { label: string; value: string; color?: strin
 // Layer 1 — gap-limited router (pills are clickable; route redraws)
 // ---------------------------------------------------------------------------
 
-const PILL_LIMITS = [1500, 800, 500];
-
 function GapRouterPanel({ active }: { active: boolean }) {
   const reduced = useReducedMotion();
   const show = useLinger(active);
+  const pillLimits = useMemo(() => getPillLimits(), []);
+  const defaultIdx = Math.max(0, pillLimits.indexOf(getDefaultGapLimit()));
   const [plans, setPlans] = useState<Record<number, RoutePlan> | null>(null);
-  const [pill, setPill] = useState(1);
-  const pillRef = useRef(1);
+  const [pill, setPill] = useState(defaultIdx);
+  const pillRef = useRef(defaultIdx);
   const pathRef = useRef<SVGPathElement | null>(null);
   const glowPathRef = useRef<SVGPathElement | null>(null);
   const gapPathRef = useRef<SVGPathElement | null>(null);
@@ -118,22 +126,22 @@ function GapRouterPanel({ active }: { active: boolean }) {
     let alive = true;
     (async () => {
       const { pickup, drop } = await getPlaces();
-      const list = await Promise.all(PILL_LIMITS.map((l) => getRoutes(pickup, drop, l)));
+      const list = await Promise.all(pillLimits.map((l) => getRoutes(pickup, drop, l)));
       if (!alive) return;
       const map: Record<number, RoutePlan> = {};
-      list.forEach((p, i) => (map[PILL_LIMITS[i]] = p));
+      list.forEach((p, i) => (map[pillLimits[i]] = p));
       setPlans(map);
     })();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [pillLimits]);
 
   const proj: Projector | null = useMemo(() => {
     if (!plans) return null;
-    const all = PILL_LIMITS.flatMap((l) => [...plans[l].fastest.geometry, ...plans[l].dhundh.geometry]);
+    const all = pillLimits.flatMap((l) => [...plans[l].fastest.geometry, ...plans[l].dhundh.geometry]);
     return makeProjector(all, 30, VB_W, VB_H);
-  }, [plans]);
+  }, [plans, pillLimits]);
 
   const selectPill = useCallback(
     (index: number) => {
@@ -147,18 +155,18 @@ function GapRouterPanel({ active }: { active: boolean }) {
   // Redraw Dhundh's route when the pill changes: morph from the shown shape.
   useEffect(() => {
     if (!show || !plans || !proj) return;
-    const target = plans[PILL_LIMITS[pill]].dhundh.geometry;
+    const target = plans[pillLimits[pill]].dhundh.geometry;
     const path = pathRef.current;
     const glow = glowPathRef.current;
     const gapPath = gapPathRef.current;
-    if (gapPath) gapPath.setAttribute('d', pathOf(plans[PILL_LIMITS[pill]].dhundh.gapSegment, proj));
+    if (gapPath) gapPath.setAttribute('d', pathOf(plans[pillLimits[pill]].dhundh.gapSegment, proj));
     if (!path) return;
     const setD = (geom: LngLat[]) => {
       const d = pathOf(geom, proj);
       path.setAttribute('d', d);
       glow?.setAttribute('d', d);
     };
-    const from = shownGeomSafe(shownGeomRef.current, plans);
+    const from = shownGeomSafe(shownGeomRef.current, plans, pillLimits, defaultIdx);
     cancelAnimationFrame(rafRef.current);
     if (reduced || !from) {
       shownGeomRef.current = target;
@@ -177,9 +185,9 @@ function GapRouterPanel({ active }: { active: boolean }) {
     };
     rafRef.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [pill, plans, proj, reduced, show]);
+  }, [pill, plans, proj, reduced, show, pillLimits, defaultIdx]);
 
-  const activePlan = plans ? plans[PILL_LIMITS[pill]] : null;
+  const activePlan = plans ? plans[pillLimits[pill]] : null;
   const stops = useMemo(() => (activePlan ? getRouteStops(activePlan, 100) : []), [activePlan]);
 
   return (
@@ -194,7 +202,7 @@ function GapRouterPanel({ active }: { active: boolean }) {
         >
           {/* fastest route: thin dashed mist */}
           <path
-            d={pathOf(plans[PILL_LIMITS[1]].fastest.geometry, proj)}
+            d={pathOf(plans[pillLimits[defaultIdx]].fastest.geometry, proj)}
             fill="none"
             stroke={COLORS.mist}
             strokeOpacity="0.7"
@@ -267,7 +275,7 @@ function GapRouterPanel({ active }: { active: boolean }) {
 
       {/* limit pills — clickable */}
       <div className="absolute left-3 top-3 z-20 flex items-center gap-1 md:left-4 md:top-4 md:gap-1.5">
-        {PILL_LIMITS.map((limit, i) => (
+        {pillLimits.map((limit, i) => (
           <button
             key={limit}
             type="button"
@@ -285,8 +293,6 @@ function GapRouterPanel({ active }: { active: boolean }) {
         ))}
       </div>
 
-      <SampleTag className="absolute right-3 top-3 z-10 !gap-1.5 !px-2 !py-1 !text-[8px] md:right-4 md:top-4 md:!px-2.5 md:!py-1.5 md:!text-[9px]" />
-
       {activePlan && (
         <Readout
           rows={[
@@ -302,8 +308,13 @@ function GapRouterPanel({ active }: { active: boolean }) {
 }
 
 /** Shown geometry, or the default plan's route the first time. */
-function shownGeomSafe(shown: LngLat[] | null, plans: Record<number, RoutePlan>): LngLat[] | null {
-  return shown ?? plans[PILL_LIMITS[1]]?.dhundh.geometry ?? null;
+function shownGeomSafe(
+  shown: LngLat[] | null,
+  plans: Record<number, RoutePlan>,
+  pillLimits: number[],
+  defaultIdx: number,
+): LngLat[] | null {
+  return shown ?? plans[pillLimits[defaultIdx]]?.dhundh.geometry ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -475,7 +486,7 @@ function MinutesCurvePanel({ active }: { active: boolean }) {
     <div className="absolute inset-0 bg-deep/60" aria-hidden={!active}>
       <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 50% 40%, rgba(124,196,240,0.10), transparent 70%)' }} />
       <span className="mono-label absolute right-4 top-4 z-10 rounded-md border border-white/12 px-2.5 py-1 text-[10px] text-mist/75">
-        Sample curve · drag the dot
+        Real curve · Lucknow, drag the dot
       </span>
 
       {show && (
@@ -586,134 +597,104 @@ function ReadoutBridge({
 }
 
 // ---------------------------------------------------------------------------
-// Layer 3 — blind-spot map (roads sky -> gap, suggestion pulses, dashed limit ring)
+// Layer 3 — blind-spot map (Delhi's real tiles, five distance bands)
 // ---------------------------------------------------------------------------
 
 export function BlindSpotPanel({ active }: { active: boolean }) {
-  const show = useLinger(active);
-  const [blind, setBlind] = useState<BlindSpots | null>(null);
-  const limitM = getDefaultGapLimit();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(false);
+  const [mounted, setMounted] = useState(false);
+  const stateRef = useRef(createBlindTileState());
+  const aliveRef = useRef(true);
 
+  // Mount the map only once the visitor has stopped scrolling near the panel,
+  // so creating the map and drawing the tiles never runs in the middle of a
+  // scroll. A scroll event arms a 500 ms timer; a single slow frame is shorter
+  // than that, so only a real pause mounts the map.
   useEffect(() => {
-    let alive = true;
-    (async () => {
-      const { pickup, drop } = await getPlaces();
-      const b = await getBlindSpots(pickup, drop);
-      if (!alive) return;
-      setBlind(b);
-    })();
+    const el = containerRef.current;
+    if (!el) return;
+    let active = false;
+    let lastScroll = performance.now();
+    let timer = 0;
+    const mount = () => {
+      window.clearTimeout(timer);
+      if (!active || mountedRef.current) return;
+      if (performance.now() - lastScroll < 500) {
+        timer = window.setTimeout(mount, 150);
+        return;
+      }
+      mountedRef.current = true;
+      setMounted(true);
+    };
+    const onScroll = () => {
+      lastScroll = performance.now();
+      window.clearTimeout(timer);
+      if (active && !mountedRef.current) timer = window.setTimeout(mount, 500);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    const io = new IntersectionObserver(
+      (entries) => {
+        active = entries[0]?.isIntersecting ?? false;
+        window.clearTimeout(timer);
+        if (active && !mountedRef.current) timer = window.setTimeout(mount, 120);
+      },
+      { rootMargin: '0px' },
+    );
+    io.observe(el);
     return () => {
-      alive = false;
+      io.disconnect();
+      window.removeEventListener('scroll', onScroll);
+      window.clearTimeout(timer);
     };
   }, []);
 
-  const stops = useMemo(() => getStops(), []);
-  const proj: Projector | null = useMemo(() => {
-    if (!blind) return null;
-    const all = [...blind.roads.flatMap((r) => r.coords), ...stops.map((s) => s.coord), blind.suggestion.coord];
-    return makeProjector(all, 22, VB_W, VB_H);
-  }, [blind, stops]);
+  useEffect(
+    () => () => {
+      aliveRef.current = false;
+    },
+    [],
+  );
 
-  const ring = useMemo(() => {
-    if (!blind || !proj) return null;
-    const c = blind.suggestion.coord;
-    const edge = offsetPoint(c, limitM, 90);
-    const cx = proj.x(c[0]);
-    const cy = proj.y(c[1]);
-    const r = Math.hypot(proj.x(edge[0]) - cx, proj.y(edge[1]) - cy);
-    return { cx, cy, r };
-  }, [blind, proj, limitM]);
+  const handleReady = useCallback((map: maplibregl.Map) => {
+    // a fresh map instance needs fresh tile bookkeeping
+    stateRef.current = createBlindTileState();
+    aliveRef.current = true;
+    const run = () => {
+      if (aliveRef.current) void syncBlindTiles(map, stateRef.current, 'delhi');
+    };
+    run();
+    map.on('resize', run);
+  }, []);
 
   return (
-    <div className="absolute inset-0 bg-night" aria-hidden={!active}>
-      <SvgGrid />
-      {show && blind && proj && (
-        <>
-          <svg
-            viewBox={`0 0 ${VB_W} ${VB_H}`}
-            className="absolute inset-0 h-full w-full"
-            preserveAspectRatio="xMidYMid meet"
-            aria-label="Static drawing: roads coloured by distance to the nearest mapped stop, with a dashed ring around the suggested rest point"
-          >
-            {blind.roads.map((r, i) => (
-              <g key={i}>
-                <path
-                  d={pathOf(r.coords, proj)}
-                  fill="none"
-                  stroke={distColor(r.dist, blind.thresholds.nearM * 2.8, blind.thresholds.farM)}
-                  strokeWidth="10"
-                  strokeOpacity="0.16"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d={pathOf(r.coords, proj)}
-                  fill="none"
-                  stroke={distColor(r.dist, blind.thresholds.nearM * 2.8, blind.thresholds.farM)}
-                  strokeWidth="2.8"
-                  strokeOpacity="0.85"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </g>
-            ))}
-            {/* dashed ring: the roads one new rest point brings within the limit */}
-            {ring && (
-              <g>
-                <circle cx={ring.cx} cy={ring.cy} r={ring.r} fill={COLORS.sky} fillOpacity="0.06" stroke={COLORS.sky} strokeWidth="2" strokeDasharray="7 6" strokeOpacity="0.9" />
-                <text x={ring.cx} y={Math.max(12, ring.cy - ring.r - 6)} textAnchor="middle" fontFamily="var(--font-mono)" fontSize="7.5" letterSpacing="0.08em" fill={COLORS.sky}>
-                  WITHIN {formatLimit(limitM)}
-                </text>
-              </g>
-            )}
-            {stops.map((s) => (
-              <g key={s.id}>
-                <circle cx={proj.x(s.coord[0])} cy={proj.y(s.coord[1])} r="7" fill={COLORS.ember} opacity="0.2" />
-                <circle cx={proj.x(s.coord[0])} cy={proj.y(s.coord[1])} r="2.4" fill={COLORS.ember} stroke={COLORS.night} strokeWidth="0.8" />
-              </g>
-            ))}
-          </svg>
-          {/* suggested rest point: pulsing ember marker */}
-          <div
-            className="pointer-events-none absolute"
-            style={{
-              left: `${(proj.x(blind.suggestion.coord[0]) / VB_W) * 100}%`,
-              top: `${(proj.y(blind.suggestion.coord[1]) / VB_H) * 100}%`,
-            }}
-            aria-hidden="true"
-          >
-            <div style={{ position: 'relative', width: 16, height: 16, transform: 'translate(-50%, -50%)' }}>
-              <span className="ember-pulse" />
-              <span className="ember-pulse delay" />
-              <span
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  top: '50%',
-                  width: 13,
-                  height: 13,
-                  margin: '-6.5px 0 0 -6.5px',
-                  borderRadius: '50%',
-                  background: '#FFB547',
-                  border: '2px solid #0B1220',
-                  boxShadow: '0 0 18px rgba(255,181,71,0.95)',
-                }}
-              />
-            </div>
-          </div>
-        </>
-      )}
-      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_top,rgba(11,18,32,0.82),transparent_55%)]" />
-      <SampleTag className="absolute right-3 top-3 z-10 !gap-1.5 !px-2 !py-1 !text-[8px] md:right-4 md:top-4 md:!px-2.5 md:!py-1.5 md:!text-[9px]" />
-
-      {blind && (
-        <Readout
-          rows={[
-            { label: 'Gap at suggestion', value: formatGap(blind.suggestion.sampleGapBeforeM), color: 'text-gap' },
-            { label: 'Trips helped / day', value: `${Math.round(blind.suggestion.sampleTripsHelpedPerDay)} sample` },
-          ]}
+    <div ref={containerRef} className="absolute inset-0 bg-night" aria-hidden={!active}>
+      {mounted && (
+        <MapView
+          className="absolute inset-0"
+          center={getDelhiCityCenter()}
+          zoom={11.0}
+          interactive={false}
+          minimal
+          sky={false}
+          onReady={handleReady}
+          ariaLabel="Map of Delhi roads coloured by distance to the nearest mapped place to stop"
         />
       )}
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_top,rgba(11,18,32,0.82),transparent_55%)]" />
+
+      {/* five distance bands, matching the tile colours */}
+      <div className="holo absolute bottom-8 left-3 z-10 rounded-lg px-2.5 py-2 md:bottom-9 md:left-4">
+        <div className="mono-label mb-1.5 text-[8px] text-mist/75 md:text-[9px]">Distance to nearest stop</div>
+        <ul className="flex flex-col gap-1">
+          {BLIND_BANDS.map((b) => (
+            <li key={b.label} className="flex items-center gap-2 text-[9px] leading-none text-mist/85 md:text-[10px]">
+              <span className="h-1.5 w-4 flex-none rounded-full" style={{ background: b.color }} aria-hidden="true" />
+              <span className="mono-num">{b.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       <span className="pointer-events-none absolute bottom-2 right-3 z-10 font-mono text-[8px] text-mist/70 md:text-[9px]">{MAP_CREDIT}</span>
     </div>

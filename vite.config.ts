@@ -10,7 +10,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1200,
     rolldownOptions: {
       output: {
-        advancedChunks: {
+        codeSplitting: {
           groups: [
             { name: 'maplibre', test: /node_modules[\/]maplibre-gl/ },
             { name: 'gsap', test: /node_modules[\/]gsap/ },

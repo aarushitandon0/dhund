@@ -1,9 +1,13 @@
-import { formatGap, getBlindSpotMaxM } from '../../data/dhundh';
+import { formatSharePercent } from '../../data/api';
+import { formatGap, getBlindSpotMaxM, getBlindSpotSummary } from '../../data/dhundh';
 import { BlindSpotPanel } from './HowItWorks';
 
 /** Story section: the blind-spot map, where the city has nowhere to stop. */
 export default function BlindSpotsStory() {
   const maxM = getBlindSpotMaxM();
+  const summary = getBlindSpotSummary();
+  const share800 = formatSharePercent(summary?.share_within_m['800'] ?? 0);
+  const share1500 = formatSharePercent(summary?.share_within_m['1500'] ?? 0);
   return (
     <section
       id="blind-spots"
@@ -17,8 +21,8 @@ export default function BlindSpotsStory() {
             Where the city has nowhere to stop.
           </h2>
           <p className="mt-4 max-w-[44ch] text-[1.02rem] leading-relaxed text-slate">
-            Some roads are up to {formatGap(maxM)} from anything that is open at 6 AM. Dhundh makes them visible, and
-            shows the one rest point that would fix the most trips.
+            Some roads are up to {formatGap(maxM)} from the nearest mapped place to stop. In Delhi, {share800} of road
+            length is within 800 m of one, and {share1500} within 1.5 km. Dhundh makes them visible.
           </p>
         </div>
         <div className="holo relative aspect-[4/3.1] overflow-hidden rounded-3xl">

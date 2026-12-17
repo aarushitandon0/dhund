@@ -4,16 +4,18 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import MapView from '../../components/MapView';
 import FogCanvas, { type FogStop } from '../../components/FogCanvas';
-import { MapCredit, SampleTag } from '../../components/MapChrome';
+import { MapCredit } from '../../components/MapChrome';
 import RouteLegend from '../../components/RouteLegend';
 import {
   formatGap,
+  getDefaultGapLimit,
   getPlaces,
   getRideIntro,
   getRideSteps,
   getRouteLabel,
   getRouteStops,
   getRoutes,
+  getStoryCityCenter,
 } from '../../data/dhundh';
 import type { LngLat, RoutePlan, Stop } from '../../data/dhundh';
 import { boundsOf, easeOutCubic, lineLength, offsetPoint, pointAtDistance, sliceLineFraction } from '../../lib/geo';
@@ -194,7 +196,7 @@ export default function RideSection() {
     let alive = true;
     (async () => {
       const { pickup, drop } = await getPlaces();
-      const p = await getRoutes(pickup, drop, 800);
+      const p = await getRoutes(pickup, drop, getDefaultGapLimit());
       if (!alive) return;
       routeStopsRef.current = getRouteStops(p, 100)
         .filter((s) => s.onDhundh)
@@ -556,14 +558,14 @@ export default function RideSection() {
         {mapInView && plan && (
           <MapView
             className="absolute inset-0"
-            center={[77.196, 28.648]}
+            center={getStoryCityCenter()}
             zoom={13.2}
             pitch={reduced ? 0 : PITCH}
             bearing={reduced ? 0 : BEARING}
             interactive={false}
             sky
             onReady={handleMapReady}
-            ariaLabel="Dark map of central Delhi tilted over the route"
+            ariaLabel="Dark map of Lucknow tilted over the route"
           />
         )}
 
@@ -592,7 +594,6 @@ export default function RideSection() {
           aria-hidden="true"
         />
 
-        <SampleTag className="absolute right-4 top-20 z-30 sm:top-24" />
         <MapCredit className="absolute right-4 top-32 z-30 sm:bottom-4 sm:top-auto" />
 
         {/* fixed card */}
@@ -610,7 +611,6 @@ export default function RideSection() {
               <span className="mono-label text-[10px] text-slate">
                 The ride · {String(step + 1).padStart(2, '0')} / 05
               </span>
-              <SampleTag className="!gap-1.5 !px-2 !py-1 !text-[8.5px]" />
             </div>
 
             <div className="mt-3 min-h-[3.6rem] sm:min-h-[4rem]">

@@ -8,7 +8,7 @@ import { getVisibility } from '../../data/dhundh';
 
 gsap.registerPlugin(ScrollTrigger);
 
-const HEADLINE = '6:00 AM';
+const DEPARTURE_LABEL = '6:00 AM';
 const VIS = getVisibility();
 const VISIBILITY_START = VIS.startM;
 const VISIBILITY_END = VIS.endM;
@@ -44,7 +44,7 @@ export default function Opening() {
     const section = sectionRef.current;
     if (!section) return;
 
-    const chars = headlineRef.current ? Array.from(headlineRef.current.querySelectorAll<HTMLElement>('[data-char]')) : [];
+    const giant = headlineRef.current;
     const fog = fogRef.current;
     const cursorEl = fogCursorRef.current;
     const counterEl = counterRef.current;
@@ -58,28 +58,29 @@ export default function Opening() {
       };
     }
 
-    // 1-4: fog fades in, characters rise, counter counts 1000 m -> 50 m while
-    // the fog thickens, sub-line fades in last. About 1.6 s in total.
+    // 1-4: fog fades in, the giant visibility counter rises and counts
+    // 1000 m -> 50 m over about 2 s while the fog thickens, sub-line fades
+    // in last.
     const counter = { v: VISIBILITY_START };
     if (counterEl) counterEl.textContent = `${VISIBILITY_START} m`;
     const tl = gsap.timeline();
     if (fog) tl.fromTo(fog, { opacity: 0 }, { opacity: 0.72, duration: 0.85, ease: 'power2.out' }, 0);
-    tl.fromTo(chars, { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 1.0, stagger: 0.04, ease: 'expo.out' }, 0.12);
+    if (giant) tl.fromTo(giant, { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 1.0, ease: 'expo.out' }, 0.12);
     tl.fromTo(
       counter,
       { v: VISIBILITY_START },
       {
         v: VISIBILITY_END,
-        duration: 1.05,
+        duration: 2.0,
         ease: 'power2.out',
         onUpdate: () => {
           if (counterEl) counterEl.textContent = `${Math.round(counter.v)} m`;
         },
       },
-      0.2,
+      0.15,
     );
     // the fog thickens as the counter drops
-    if (fog) tl.to(fog, { opacity: 1, duration: 1.05, ease: 'power2.inOut' }, 0.2);
+    if (fog) tl.to(fog, { opacity: 1, duration: 2.0, ease: 'power2.inOut' }, 0.15);
     tl.fromTo(subRef.current, { opacity: 0 }, { opacity: 1, duration: 0.55, ease: 'power2.out' }, 0.95);
     tl.fromTo(sublineRef.current, { opacity: 0 }, { opacity: 1, duration: 0.55, ease: 'power2.out' }, 1.1);
     tl.fromTo(cueRef.current, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.95);
@@ -227,8 +228,6 @@ export default function Opening() {
     };
   }, [reduced]);
 
-  const chars = Array.from(HEADLINE);
-
   return (
     <section
       ref={sectionRef}
@@ -246,27 +245,36 @@ export default function Opening() {
           ref={contentRef}
           className="relative z-10 mx-auto flex h-full max-w-5xl flex-col items-center justify-center px-5 pb-28 pt-24 text-center"
         >
+          <div className="mono-label mb-4 text-[10px] uppercase tracking-[0.24em] text-mist/75 sm:mb-6 sm:text-[11px]">
+            {DEPARTURE_LABEL} · EARLY MORNING RIDE
+          </div>
+
           <h1
             ref={headlineRef}
-            aria-label={HEADLINE}
+            aria-label="Visibility counter, illustrative"
             className="display select-none text-ice"
-            style={{ fontSize: 'clamp(5rem, 18vw, 16rem)', lineHeight: 0.92, letterSpacing: '-0.04em' }}
+            style={{ fontSize: 'clamp(4.6rem, 15.5vw, 14rem)', lineHeight: 0.92, letterSpacing: '-0.04em' }}
           >
-            {chars.map((c, i) => (
-              <span key={i} data-char aria-hidden="true" className="inline-block whitespace-pre">
-                {c}
+            <span className="relative inline-grid place-items-center">
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">
+                {VISIBILITY_START} m
               </span>
-            ))}
+              <span
+                ref={counterRef}
+                aria-hidden="true"
+                className="col-start-1 row-start-1 whitespace-nowrap tabular-nums"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {VISIBILITY_END} m
+              </span>
+            </span>
           </h1>
 
           <div
             ref={visRef}
-            className="mt-7 flex items-baseline gap-3 font-mono text-[0.72rem] uppercase tracking-[0.24em] text-mist sm:mt-9 sm:text-[0.82rem]"
+            className="mt-6 flex items-baseline gap-3 font-mono text-[0.72rem] uppercase tracking-[0.24em] text-mist sm:mt-8 sm:text-[0.82rem]"
           >
             <span>Visibility</span>
-            <span ref={counterRef} className="mono-num text-[1.05em] font-medium normal-case tracking-[0.08em] text-ice tabular-nums">
-              {VISIBILITY_END} m
-            </span>
           </div>
 
           <h2

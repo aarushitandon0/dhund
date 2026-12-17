@@ -1,12 +1,25 @@
 /**
- * Dhundh data layer.
+ * Dhundh story data layer.
  *
- * The router API does not exist yet, so every function in this module reads
- * clearly-labelled SAMPLE data from `sample.json`. Screens must show the
- * `SAMPLE DATA` tag wherever a map or result is drawn while `isSampleData()`
- * is true.
+ * Every function in this module reads the real data captured once from the
+ * live router into `story.json` by `scripts/capture_story.py`. The landing
+ * page makes no network calls at runtime. Plans are adapted through the same
+ * `adaptPlan` / `selectRoute` / `defaultSelection` helpers `/app` uses.
  */
-import raw from './sample.json';
+import raw from './story.json';
+import {
+  adaptPlan,
+  defaultSelection,
+  selectRoute,
+  type AppPlan,
+  type CityInfo,
+  type BlindspotSummary,
+  type PlanOption,
+  type PlanRoute,
+  type PlanStopAlong,
+  type WirePlan,
+  type LatLon,
+} from './api';
 import { distanceToLine, haversine, lineLength, pointAtDistance } from '../lib/geo';
 import type { LngLat } from '../lib/geo';
 
@@ -34,6 +47,7 @@ export interface RouteResult {
   longestGapM: number;
   gapSegment: LngLat[];
   gapMidpoint: LngLat;
+  stopsAlong: PlanStopAlong[];
 }
 
 export interface GapOption {
@@ -56,7 +70,7 @@ export interface RoutePlan {
   stops: Stop[];
   gapOptions: GapOption[];
   area: string;
-  sample: true;
+  sample: boolean;
   sampleNote: string;
 }
 
@@ -67,17 +81,18 @@ export interface BlindRoad {
 }
 
 export interface BlindSpots {
-  roads: BlindRoad[];
-  suggestion: {
+  city: string;
+  shareWithinM: Record<string, number>;
+  maxDistM: number;
+  longestRoad: {
+    name: string;
+    highway: string;
+    lengthM: number;
+    distM: number;
     coord: LngLat;
-    label: string;
-    area: string;
-    sampleTripsHelpedPerDay: number;
-    sampleGapBeforeM: number;
-    sampleGapAfterM: number;
-  };
+  } | null;
   thresholds: { nearM: number; farM: number };
-  sample: true;
+  sample: false;
 }
 
 export interface RiderSnapshot {
@@ -91,61 +106,140 @@ export interface RiderSnapshot {
   arrivalMin: number;
 }
 
-interface SampleData {
-  meta: {
-    tag: string;
-    area: string;
-    note: string;
-    departureLabel: string;
-    departureMinutes: number;
-    nearRadiusM: number;
-    visibilityStartM: number;
-    visibilityEndM: number;
-    stopRoadRadiusM: number;
-  };
-  pickup: Place;
-  drop: Place;
-  stops: Stop[];
-  fastestRoute: RouteResult;
-  dhundhRoutes: Record<string, RouteResult>;
-  gapOptions: GapOption[];
-  defaultLimitM: number;
-  blindSpots: Omit<BlindSpots, 'sample'>;
+interface StoryTrip {
+  city: string;
+  pickup_name: string;
+  drop_name: string;
+  pickup: LatLon;
+  drop: LatLon;
+  plan: WirePlan;
 }
 
-const data = raw as unknown as SampleData;
+interface StoryFile {
+  meta: {
+    captured_at: string;
+    api_host: string;
+    note: string;
+    story_round_trip_check: boolean;
+  };
+  cities: { cities: CityInfo[]; computed_ms: number; cold_start: boolean };
+  trips: { story: StoryTrip; delhi: StoryTrip };
+}
+
+const story = raw as unknown as StoryFile;
+
+const STORY_CITY_ID = 'lucknow';
+const DELHI_CITY_ID = 'delhi';
+const STORY_DEPARTURE_LABEL = '6:00 AM';
+const STORY_DEPARTURE_MIN = 6 * 60;
+const DEFAULT_MAX_EXTRA_MIN = 5;
+// Illustrative visibility counter for the opening (labelled in the footer).
+const VISIBILITY_START_M = 1000;
+const VISIBILITY_END_M = 50;
+
+const storyCity = story.cities.cities.find((c) => c.id === STORY_CITY_ID) ?? null;
+const delhiCity = story.cities.cities.find((c) => c.id === DELHI_CITY_ID) ?? null;
+
+const storyAppPlan: AppPlan = adaptPlan(story.trips.story.plan, storyCity?.name ?? 'Lucknow');
+
+const storyPickup: Place = {
+  name: story.trips.story.pickup_name,
+  coord: [story.trips.story.pickup.lon, story.trips.story.pickup.lat],
+};
+const storyDrop: Place = {
+  name: story.trips.story.drop_name,
+  coord: [story.trips.story.drop.lon, story.trips.story.drop.lat],
+};
+
+function storyDefaultLimit(plan: AppPlan): number {
+  const sel = defaultSelection(plan, DEFAULT_MAX_EXTRA_MIN);
+  if (typeof sel === 'number') return sel;
+  const feasible = plan.options.filter((o) => o.feasible);
+  return feasible.length > 0 ? feasible[feasible.length - 1].limitM : 0;
+}
+
+const DEFAULT_LIMIT_M = storyDefaultLimit(storyAppPlan);
 
 /** True while the screens are reading sample data instead of the router API. */
 export function isSampleData(): boolean {
-  return true;
+  return false;
 }
 
 export function getSampleInfo() {
-  return { tag: data.meta.tag, area: data.meta.area, note: data.meta.note };
+  return { tag: '', area: storyAppPlan.cityName, note: story.meta.note };
 }
 
-/** Pickup and drop places for the sample corridor. */
+export function getStoryMeta() {
+  return {
+    capturedAt: story.meta.captured_at,
+    apiHost: story.meta.api_host,
+    note: story.meta.note,
+  };
+}
+
+/** Pickup and drop places for the story corridor (Lucknow, Hazratganj -> Mahanagar). */
 export async function getPlaces(): Promise<{ pickup: Place; drop: Place }> {
-  return { pickup: data.pickup, drop: data.drop };
+  return { pickup: storyPickup, drop: storyDrop };
 }
 
-/** Gap-limit steps offered by the slider, loosest first. */
+function feasibleOptions(plan: AppPlan): PlanOption[] {
+  return plan.options.filter((o) => o.feasible);
+}
+
+/** Gap-limit steps offered by the slider: the feasible limits, loosest first. */
 export async function getGapLimits(): Promise<GapOption[]> {
-  return data.gapOptions;
+  return feasibleOptions(storyAppPlan).map((o) => ({ limitM: o.limitM, routeId: `limit-${o.limitM}` }));
 }
 
 export function getDefaultGapLimit(): number {
-  return data.defaultLimitM;
+  return DEFAULT_LIMIT_M;
+}
+
+/** Three pills for Layer 01: loosest feasible, default, tightest feasible (from limits_m). */
+export function getPillLimits(): number[] {
+  const feasible = feasibleOptions(storyAppPlan).map((o) => o.limitM);
+  if (feasible.length === 0) return [];
+  const picks = [feasible[0], DEFAULT_LIMIT_M, feasible[feasible.length - 1]].filter((v) => feasible.includes(v));
+  return Array.from(new Set(picks)).sort((a, b) => b - a);
+}
+
+function planStops(plan: AppPlan): Stop[] {
+  return plan.stops.map((s) => ({ id: s.id, name: s.name, kind: s.kind, coord: s.coord }));
 }
 
 export function getStops(): Stop[] {
-  return data.stops;
+  return planStops(storyAppPlan);
 }
 
-function pickGapOption(gapLimitM: number): GapOption {
-  let best = data.gapOptions[0];
+function gapMidpoint(route: PlanRoute): LngLat {
+  if (route.gapSegment.length >= 2) {
+    return pointAtDistance(route.gapSegment, lineLength(route.gapSegment) / 2);
+  }
+  if (route.gapSegment.length === 1) return route.gapSegment[0];
+  if (route.geometry.length >= 2) {
+    return pointAtDistance(route.geometry, lineLength(route.geometry) / 2);
+  }
+  return route.geometry[0] ?? [0, 0];
+}
+
+function toRouteResult(route: PlanRoute, id: string, limitM?: number): RouteResult {
+  return {
+    id,
+    limitM,
+    geometry: route.geometry,
+    distanceKm: route.distanceM / 1000,
+    durationMin: route.minutes,
+    longestGapM: route.longestGapM,
+    gapSegment: route.gapSegment,
+    gapMidpoint: gapMidpoint(route),
+    stopsAlong: route.stopsAlong,
+  };
+}
+
+function pickOption(plan: AppPlan, gapLimitM: number): PlanOption | null {
+  let best: PlanOption | null = null;
   let bestDiff = Infinity;
-  for (const o of data.gapOptions) {
+  for (const o of plan.options) {
     const diff = Math.abs(o.limitM - gapLimitM);
     if (diff < bestDiff) {
       bestDiff = diff;
@@ -155,85 +249,139 @@ function pickGapOption(gapLimitM: number): GapOption {
   return best;
 }
 
-/**
- * Routes for a trip: the fastest route and Dhundh's route for the given gap
- * limit. The sample corridor has one fixed pickup and drop, so the place
- * arguments are accepted for the future API but do not change the result.
- */
-export async function getRoutes(pickup: Place, drop: Place, gapLimitM: number): Promise<RoutePlan> {
-  const option = pickGapOption(gapLimitM);
-  const dhundh = data.dhundhRoutes[option.routeId];
-  const fastest = data.fastestRoute;
-  const departure = data.meta.departureMinutes;
+function buildRoutePlan(plan: AppPlan, pickup: Place, drop: Place, gapLimitM: number): RoutePlan {
+  const option = pickOption(plan, gapLimitM);
+  const selection = option && option.feasible ? option.limitM : 'fastest';
+  const sel = selectRoute(plan, selection);
+  const dhundh = toRouteResult(
+    sel.route,
+    selection === 'fastest' ? 'fastest' : `limit-${sel.limitM}`,
+    sel.limitM ?? undefined,
+  );
+  const fastest = toRouteResult(plan.fastest, 'fastest');
   return {
     pickup,
     drop,
-    gapLimitM: option.limitM,
+    gapLimitM: option ? option.limitM : gapLimitM,
     fastest,
     dhundh,
-    extraMinutes: Math.max(0, dhundh.durationMin - fastest.durationMin),
-    fastestArrivalMin: departure + fastest.durationMin,
-    arrivalMin: departure + dhundh.durationMin,
-    departureLabel: data.meta.departureLabel,
-    stops: data.stops,
-    gapOptions: data.gapOptions,
-    area: data.meta.area,
-    sample: true,
-    sampleNote: data.meta.note,
+    extraMinutes: sel.extraMinutes,
+    fastestArrivalMin: STORY_DEPARTURE_MIN + plan.fastest.minutes,
+    arrivalMin: STORY_DEPARTURE_MIN + sel.route.minutes,
+    departureLabel: STORY_DEPARTURE_LABEL,
+    stops: planStops(plan),
+    gapOptions: feasibleOptions(plan).map((o) => ({ limitM: o.limitM, routeId: `limit-${o.limitM}` })),
+    area: plan.cityName,
+    sample: false,
+    sampleNote: story.meta.note,
   };
 }
 
-/** Blind-spot roads (sample) with distance to the nearest mapped stop. */
+/**
+ * Routes for the story trip: the fastest route and Dhundh's route for the
+ * given gap limit, read from the captured live plan. The story corridor has
+ * one fixed pickup and drop.
+ */
+export async function getRoutes(pickup: Place, drop: Place, gapLimitM: number): Promise<RoutePlan> {
+  return buildRoutePlan(storyAppPlan, pickup, drop, gapLimitM);
+}
+
+/** Delhi's real blind-spot summary from GET /cities. */
+export function getBlindSpotSummary(): BlindspotSummary | null {
+  return delhiCity?.blindspot_summary ?? null;
+}
+
+export function getStoryCityCenter(): LngLat {
+  if (storyCity) return [storyCity.center.lon, storyCity.center.lat];
+  return storyPickup.coord;
+}
+
+export function getDelhiCityCenter(): LngLat {
+  if (delhiCity) return [delhiCity.center.lon, delhiCity.center.lat];
+  return [77.095, 28.64];
+}
+
+/** Blind-spot summary for Delhi (shares and the longest no-stop road). */
 export async function getBlindSpots(pickup: Place, drop: Place): Promise<BlindSpots> {
   void pickup;
   void drop;
-  return { ...data.blindSpots, sample: true };
+  const s = delhiCity?.blindspot_summary;
+  const roads = s?.longest_roads_no_stop_within_3km ?? [];
+  // the summary's longest no-stop road (longest by road length)
+  const top = roads.reduce<(typeof roads)[number] | null>(
+    (m, r) => (m === null || r.length_m > m.length_m ? r : m),
+    null,
+  );
+  return {
+    city: delhiCity?.name ?? 'Delhi',
+    shareWithinM: s?.share_within_m ?? {},
+    maxDistM: top?.dist_m ?? 0,
+    longestRoad: top
+      ? { name: top.name, highway: top.highway, lengthM: top.length_m, distM: top.dist_m, coord: [top.lon, top.lat] }
+      : null,
+    thresholds: { nearM: 300, farM: 1500 },
+    sample: false,
+  };
 }
 
-/** Longest distance (metres) from a blind-spot road to the nearest mapped stop. */
+/** Longest distance (metres) from a no-stop road to the nearest mapped place to stop. */
 export function getBlindSpotMaxM(): number {
-  return data.blindSpots.roads.reduce((m, r) => Math.max(m, r.dist), 0);
+  const s = delhiCity?.blindspot_summary;
+  const roads = s?.longest_roads_no_stop_within_3km ?? [];
+  const longest = roads.reduce<(typeof roads)[number] | null>(
+    (m, r) => (m === null || r.length_m > m.length_m ? r : m),
+    null,
+  );
+  return longest?.dist_m ?? 0;
+}
+
+function stopNearPoint(stops: Stop[], point: LngLat, name?: string): Stop | null {
+  let best: Stop | null = null;
+  let bestDist = Infinity;
+  for (const s of stops) {
+    if (name !== undefined && s.name !== name) continue;
+    const d = haversine(point, s.coord);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  if (best === null && name !== undefined) return stopNearPoint(stops, point);
+  return best;
 }
 
 /**
- * A sample rider position along Dhundh's route and the next mapped stop ahead
- * of it, for the one-thumb rider view.
+ * A simulated rider position along Dhundh's route and the next mapped stop
+ * ahead of it (from the plan's `stops_along`), for the one-thumb rider view.
  */
 export async function getRiderSnapshot(plan: RoutePlan, progress = 0.54): Promise<RiderSnapshot> {
   const geom = plan.dhundh.geometry;
   const total = lineLength(geom);
-  const startD = total * Math.max(0, Math.min(1, progress));
+  const p = Math.max(0, Math.min(1, progress));
+  const startD = total * p;
   const position = pointAtDistance(geom, startD);
-  const nearM = 150;
+  const remainingMin = plan.dhundh.durationMin * (1 - p);
 
-  // Walk forward along the route in 10 m steps until a mapped stop is within reach.
-  for (let d = startD; d <= total; d += 10) {
-    let best: Stop | null = null;
-    let bestDist = Infinity;
-    for (const s of plan.stops) {
-      const dist = haversine(pointAtDistance(geom, d), s.coord);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = s;
-      }
-    }
-    if (best && bestDist <= nearM) {
-      return {
-        progress,
-        position,
-        nextStop: best,
-        distanceToNextStopM: Math.round((d - startD + bestDist) / 10) * 10,
-        remainingMin: plan.dhundh.durationMin * (1 - progress),
-        arrivalMin: plan.arrivalMin,
-      };
-    }
+  const along = [...plan.dhundh.stopsAlong].sort((a, b) => a.atM - b.atM);
+  const next = along.find((s) => s.atM > startD + 1);
+  if (next) {
+    const stopPoint = pointAtDistance(geom, next.atM);
+    const stop = stopNearPoint(plan.stops, stopPoint, next.name);
+    return {
+      progress: p,
+      position,
+      nextStop: stop,
+      distanceToNextStopM: Math.max(0, Math.round((next.atM - startD) / 10) * 10),
+      remainingMin,
+      arrivalMin: plan.arrivalMin,
+    };
   }
   return {
-    progress,
+    progress: p,
     position,
     nextStop: null,
     distanceToNextStopM: 0,
-    remainingMin: plan.dhundh.durationMin * (1 - progress),
+    remainingMin,
     arrivalMin: plan.arrivalMin,
   };
 }
@@ -252,7 +400,7 @@ export interface RouteStopInfo {
 
 /** Mapped stops within `maxM` of either route, tagged with which route they are near. */
 export function getStopRoadRadiusM(): number {
-  return data.meta.stopRoadRadiusM;
+  return 100;
 }
 
 export function getRouteStops(plan: RoutePlan, maxM = getStopRoadRadiusM()): RouteStopInfo[] {
@@ -265,7 +413,7 @@ export function getRouteStops(plan: RoutePlan, maxM = getStopRoadRadiusM()): Rou
   return out;
 }
 
-/** "FASTEST · 13.5 km · 19 min" / "DHUNDH · 16.4 km · 23 min" from the route data. */
+/** "FASTEST · 4.4 km · 8 min" / "DHUNDH · 6.1 km · 13 min" from the route data. */
 export function getRouteLabel(kind: 'fastest' | 'dhundh', route: RouteResult): string {
   const name = kind === 'fastest' ? 'FASTEST' : 'DHUNDH';
   return `${name} · ${route.distanceKm.toFixed(1)} km · ${formatMinutes(route.durationMin)}`;
@@ -276,17 +424,17 @@ export interface RideStep {
   body: string;
 }
 
-/** Visibility range for the opening counter and the ride copy. */
+/** Visibility range for the opening counter and the ride copy (illustrative). */
 export function getVisibility(): { startM: number; endM: number } {
-  return { startM: data.meta.visibilityStartM, endM: data.meta.visibilityEndM };
+  return { startM: VISIBILITY_START_M, endM: VISIBILITY_END_M };
 }
 
 /** Small label above the first ride card. */
 export function getRideIntro(): string {
-  const hour = Math.round(data.meta.departureMinutes / 60);
+  const hour = Math.round(STORY_DEPARTURE_MIN / 60);
   const suffix = hour >= 12 ? 'PM' : 'AM';
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `A rider. A ${h12} ${suffix} order. Two routes.`;
+  return `A rider in ${storyAppPlan.cityName}. A ${h12} ${suffix} order. Two routes.`;
 }
 
 /** The five ride cards with every number built from the route plan. */
@@ -296,7 +444,7 @@ export function getRideSteps(plan: RoutePlan): RideStep[] {
   const fastestGap = formatGap(plan.fastest.longestGapM);
   const dhundhGap = formatGap(plan.dhundh.longestGapM);
   const extra = Math.max(1, Math.round(plan.extraMinutes));
-  const visEnd = data.meta.visibilityEndM;
+  const visEnd = VISIBILITY_END_M;
   return [
     {
       title: 'The fastest route',
@@ -325,14 +473,14 @@ export function getRideSteps(plan: RoutePlan): RideStep[] {
 // Formatting helpers
 // ---------------------------------------------------------------------------
 
-/** "500 m" / "3.9 km" — gaps are shown rounded to 10 m below 1 km. */
+/** "450 m" / "2.8 km" — gaps are shown rounded to 10 m below 1 km. */
 export function formatGap(m: number): string {
   const v = Math.max(0, m);
   if (v >= 1000) return `${(v / 1000).toFixed(1)} km`;
   return `${Math.round(v / 10) * 10} m`;
 }
 
-/** "1.5 km" / "800 m" — gap limits from the slider. */
+/** "1.5 km" / "800 m" — gap limits from the data. */
 export function formatLimit(m: number): string {
   if (m >= 1000) return `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km`;
   return `${m} m`;

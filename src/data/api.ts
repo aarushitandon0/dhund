@@ -1,8 +1,8 @@
 /**
  * Dhundh live API layer (backend/API.md).
  *
- * Used only by `/app`. The landing page and every component outside `/app`
- * keep reading `sample.json` through `dhundh.ts` exactly as before.
+ * Used by `/app` and, through the captured `story.json` adapter in
+ * `dhundh.ts`, by the landing page.
  */
 import type { LngLat, Stop } from './dhundh';
 
@@ -472,14 +472,14 @@ export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOpt
 
 /**
  * Default slider step: the tightest feasible limit whose extra_minutes is at
- * most 6; if none, "Fastest".
+ * most `maxExtra` (6 for `/app`, 5 for the landing page); if none, "Fastest".
  */
-export function defaultSelection(plan: AppPlan): GapSelection {
+export function defaultSelection(plan: AppPlan, maxExtra = 6): GapSelection {
   let best: GapSelection = 'fastest';
   let bestLimit = Infinity;
   for (const o of plan.options) {
     if (!o.feasible || o.extraMinutes === null) continue;
-    if (o.extraMinutes <= 6 && o.limitM < bestLimit) {
+    if (o.extraMinutes <= maxExtra && o.limitM < bestLimit) {
       bestLimit = o.limitM;
       best = o.limitM;
     }

@@ -13,28 +13,51 @@ const RideSection = lazy(() => import('./story/RideSection'));
 const GatherTransition = lazy(() => import('./story/GatherTransition'));
 const HowItWorks = lazy(() => import('./story/HowItWorks'));
 const TwoScreens = lazy(() => import('./story/TwoScreens'));
+const BlindSpotsStory = lazy(() => import('./story/BlindSpotsStory'));
+const WhyDhundh = lazy(() => import('./story/WhyDhundh'));
 const BuiltOnAWS = lazy(() => import('./story/BuiltOnAWS'));
 const StoryFooter = lazy(() => import('./story/StoryFooter'));
 
 gsap.registerPlugin(ScrollTrigger);
 
+const loadBelow = () =>
+  Promise.all([
+    import('./story/RideSection'),
+    import('./story/GatherTransition'),
+    import('./story/HowItWorks'),
+    import('./story/TwoScreens'),
+    import('./story/BlindSpotsStory'),
+    import('./story/WhyDhundh'),
+    import('./story/BuiltOnAWS'),
+    import('./story/StoryFooter'),
+  ]);
+
 export default function StoryPage() {
   const reduced = useReducedMotion();
   const isMobile = useIsMobile();
-  // Mount the sections below the opening once its entry animation has played
-  // (or as soon as the visitor starts scrolling), so the opening paints and
-  // animates without competing with the ride map's code.
+  // Mount every section below the opening in one go during idle time soon
+  // after load — never in the middle of a scroll — so the page height is
+  // final before the visitor reaches them and nothing shifts under them.
   const [belowReady, setBelowReady] = useState(false);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setBelowReady(true), 1900);
-    const onScroll = () => {
-      if (window.scrollY > 120) setBelowReady(true);
+    let cancelled = false;
+    let idleId: number | undefined;
+    let timerId: number | undefined;
+    const mount = () => {
+      loadBelow().then(() => {
+        if (!cancelled) setBelowReady(true);
+      });
     };
-    window.addEventListener('scroll', onScroll, { passive: true });
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(mount, { timeout: 900 });
+    } else {
+      timerId = window.setTimeout(mount, 1200);
+    }
     return () => {
-      window.clearTimeout(t);
-      window.removeEventListener('scroll', onScroll);
+      cancelled = true;
+      if (idleId !== undefined && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (timerId !== undefined) window.clearTimeout(timerId);
     };
   }, []);
 
@@ -48,7 +71,7 @@ export default function StoryPage() {
   useEffect(() => {
     if (reduced) return;
     const lenis = new Lenis({
-      duration: 1.15,
+      lerp: 0.1,
       smoothWheel: true,
       wheelMultiplier: 1,
       touchMultiplier: 1.4,
@@ -86,9 +109,20 @@ export default function StoryPage() {
           <Suspense fallback={<div className="bg-night" style={{ height: isMobile ? '170vh' : '230vh' }} />}>
             <GatherTransition />
           </Suspense>
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              <div
+                className="grid-frost bg-frost"
+                style={{ height: isMobile ? '2600px' : '320vh' }}
+              />
+            }
+          >
             <HowItWorks />
+          </Suspense>
+          <Suspense fallback={<div className="bg-night" style={{ height: isMobile ? '4200px' : '240vh' }} />}>
             <TwoScreens />
+            <BlindSpotsStory />
+            <WhyDhundh />
             <BuiltOnAWS />
             <StoryFooter />
           </Suspense>

@@ -588,3 +588,31 @@ button {
     transform: scale(1.4);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Two screens: sky pulse line from the slider to each phone           */
+/* ------------------------------------------------------------------ */
+
+@keyframes sky-pulse-line {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+.sky-pulse-line {
+  stroke: var(--sky);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  filter: drop-shadow(0 0 5px rgba(124, 196, 240, 0.9));
+  animation: sky-pulse-line 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}

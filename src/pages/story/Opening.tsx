@@ -4,12 +4,14 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import FogCanvas from '../../components/FogCanvas';
 import { useIsMobile, useReducedMotion } from '../../lib/motion';
 import { scrollToTarget } from '../../lib/scroll';
+import { getVisibility } from '../../data/dhundh';
 
 gsap.registerPlugin(ScrollTrigger);
 
 const HEADLINE = '6:00 AM';
-const VISIBILITY_START = 1000;
-const VISIBILITY_END = 50;
+const VIS = getVisibility();
+const VISIBILITY_START = VIS.startM;
+const VISIBILITY_END = VIS.endM;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const smooth = (t: number) => {
@@ -25,7 +27,8 @@ export default function Opening() {
   const contentRef = useRef<HTMLDivElement>(null);
   const headlineRef = useRef<HTMLHeadingElement>(null);
   const visRef = useRef<HTMLDivElement>(null);
-  const subRef = useRef<HTMLParagraphElement>(null);
+  const subRef = useRef<HTMLHeadingElement>(null);
+  const sublineRef = useRef<HTMLParagraphElement>(null);
   const counterRef = useRef<HTMLSpanElement>(null);
   const cueRef = useRef<HTMLButtonElement>(null);
   const ringRef = useRef<SVGSVGElement>(null);
@@ -49,7 +52,7 @@ export default function Opening() {
     if (reduced) {
       if (counterEl) counterEl.textContent = `${VISIBILITY_END} m`;
       const tl = gsap.timeline();
-      tl.fromTo([headlineRef.current, visRef.current, subRef.current], { opacity: 0 }, { opacity: 1, duration: 0.5, stagger: 0.12, ease: 'power2.out' });
+      tl.fromTo([headlineRef.current, visRef.current, subRef.current, sublineRef.current], { opacity: 0 }, { opacity: 1, duration: 0.5, stagger: 0.12, ease: 'power2.out' });
       return () => {
         tl.kill();
       };
@@ -77,7 +80,8 @@ export default function Opening() {
     );
     // the fog thickens as the counter drops
     if (fog) tl.to(fog, { opacity: 1, duration: 1.05, ease: 'power2.inOut' }, 0.2);
-    tl.fromTo(subRef.current, { opacity: 0 }, { opacity: 1, duration: 0.55, ease: 'power2.out' }, 1.0);
+    tl.fromTo(subRef.current, { opacity: 0 }, { opacity: 1, duration: 0.55, ease: 'power2.out' }, 0.95);
+    tl.fromTo(sublineRef.current, { opacity: 0 }, { opacity: 1, duration: 0.55, ease: 'power2.out' }, 1.1);
     tl.fromTo(cueRef.current, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.95);
     if (visRef.current) tl.fromTo(visRef.current, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.3);
 
@@ -183,6 +187,7 @@ export default function Opening() {
       const lineT = clamp01(p / 0.24);
       if (visRef.current) visRef.current.style.opacity = String(1 - lineT);
       if (subRef.current) subRef.current.style.opacity = String(1 - lineT);
+      if (sublineRef.current) sublineRef.current.style.opacity = String(1 - lineT);
       if (cueRef.current) {
         const cueT = clamp01(p / 0.12);
         cueRef.current.style.opacity = String(1 - cueT);
@@ -264,8 +269,14 @@ export default function Opening() {
             </span>
           </div>
 
-          <p ref={subRef} className="mt-4 max-w-md text-[0.95rem] leading-relaxed text-mist sm:text-[1.05rem]">
-            Someone ordered milk for their morning chai.
+          <h2
+            ref={subRef}
+            className="mt-5 max-w-2xl text-balance text-[1.3rem] font-medium leading-snug tracking-[-0.02em] text-ice sm:text-[1.7rem]"
+          >
+            In fog, the fastest route is not the one you want.
+          </h2>
+          <p ref={sublineRef} className="mt-3 max-w-md text-[0.95rem] leading-relaxed text-mist sm:text-[1.05rem]">
+            Dhundh finds the quickest route that always has somewhere to stop.
           </p>
         </div>
 

@@ -7,7 +7,7 @@
  * is true.
  */
 import raw from './sample.json';
-import { haversine, lineLength, pointAtDistance } from '../lib/geo';
+import { distanceToLine, haversine, lineLength, pointAtDistance } from '../lib/geo';
 import type { LngLat } from '../lib/geo';
 
 export type { LngLat };
@@ -99,6 +99,9 @@ interface SampleData {
     departureLabel: string;
     departureMinutes: number;
     nearRadiusM: number;
+    visibilityStartM: number;
+    visibilityEndM: number;
+    stopRoadRadiusM: number;
   };
   pickup: Place;
   drop: Place;
@@ -187,6 +190,11 @@ export async function getBlindSpots(pickup: Place, drop: Place): Promise<BlindSp
   return { ...data.blindSpots, sample: true };
 }
 
+/** Longest distance (metres) from a blind-spot road to the nearest mapped stop. */
+export function getBlindSpotMaxM(): number {
+  return data.blindSpots.roads.reduce((m, r) => Math.max(m, r.dist), 0);
+}
+
 /**
  * A sample rider position along Dhundh's route and the next mapped stop ahead
  * of it, for the one-thumb rider view.
@@ -228,6 +236,89 @@ export async function getRiderSnapshot(plan: RoutePlan, progress = 0.54): Promis
     remainingMin: plan.dhundh.durationMin * (1 - progress),
     arrivalMin: plan.arrivalMin,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Story helpers (ride + sections)
+// ---------------------------------------------------------------------------
+
+export interface RouteStopInfo {
+  stop: Stop;
+  /** Within the radius of Dhundh's route. */
+  onDhundh: boolean;
+  /** Within the radius of the fastest route. */
+  onFastest: boolean;
+}
+
+/** Mapped stops within `maxM` of either route, tagged with which route they are near. */
+export function getStopRoadRadiusM(): number {
+  return data.meta.stopRoadRadiusM;
+}
+
+export function getRouteStops(plan: RoutePlan, maxM = getStopRoadRadiusM()): RouteStopInfo[] {
+  const out: RouteStopInfo[] = [];
+  for (const stop of plan.stops) {
+    const onDhundh = distanceToLine(stop.coord, plan.dhundh.geometry) <= maxM;
+    const onFastest = distanceToLine(stop.coord, plan.fastest.geometry) <= maxM;
+    if (onDhundh || onFastest) out.push({ stop, onDhundh, onFastest });
+  }
+  return out;
+}
+
+/** "FASTEST · 13.5 km · 19 min" / "DHUNDH · 16.4 km · 23 min" from the route data. */
+export function getRouteLabel(kind: 'fastest' | 'dhundh', route: RouteResult): string {
+  const name = kind === 'fastest' ? 'FASTEST' : 'DHUNDH';
+  return `${name} · ${route.distanceKm.toFixed(1)} km · ${formatMinutes(route.durationMin)}`;
+}
+
+export interface RideStep {
+  title: string;
+  body: string;
+}
+
+/** Visibility range for the opening counter and the ride copy. */
+export function getVisibility(): { startM: number; endM: number } {
+  return { startM: data.meta.visibilityStartM, endM: data.meta.visibilityEndM };
+}
+
+/** Small label above the first ride card. */
+export function getRideIntro(): string {
+  const hour = Math.round(data.meta.departureMinutes / 60);
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `A rider. A ${h12} ${suffix} order. Two routes.`;
+}
+
+/** The five ride cards with every number built from the route plan. */
+export function getRideSteps(plan: RoutePlan): RideStep[] {
+  const fastestMin = formatMinutes(plan.fastest.durationMin);
+  const dhundhMin = formatMinutes(plan.dhundh.durationMin);
+  const fastestGap = formatGap(plan.fastest.longestGapM);
+  const dhundhGap = formatGap(plan.dhundh.longestGapM);
+  const extra = Math.max(1, Math.round(plan.extraMinutes));
+  const visEnd = data.meta.visibilityEndM;
+  return [
+    {
+      title: 'The fastest route',
+      body: `${fastestMin}. Quickest on the map. Look at the red stretch: ${fastestGap} with no mapped place to stop.`,
+    },
+    {
+      title: 'In fog, that is the problem',
+      body: `When you can see ${visEnd} metres, the right move is often to pull over. Here, there is nowhere to pull over.`,
+    },
+    {
+      title: "Dhundh's route",
+      body: `${dhundhMin}. The longest gap is ${dhundhGap}. Fuel, a pharmacy or a hospital is never far.`,
+    },
+    {
+      title: 'What the extra minutes buy',
+      body: `+${extra} min, and the longest gap drops from ${fastestGap} to ${dhundhGap}. Drag to choose your own trade-off.`,
+    },
+    {
+      title: 'The customer knows',
+      body: 'The arrival time moves with the route. The rider keeps going; the customer is not left guessing.',
+    },
+  ];
 }
 
 // ---------------------------------------------------------------------------

@@ -14,13 +14,16 @@ export function PhoneFrame({
   children,
   className = '',
   label,
+  widthClass = 'max-w-[272px]',
 }: {
   children: ReactNode;
   className?: string;
   label?: string;
+  /** Max width class — the story's "Two screens" uses larger phones. */
+  widthClass?: string;
 }) {
   return (
-    <div className={`phone mx-auto w-full max-w-[272px] ${className}`} role="img" aria-label={label}>
+    <div className={`phone mx-auto w-full ${widthClass} ${className}`} role="img" aria-label={label}>
       <div className="phone-screen aspect-[9/18.5]">
         <div className="phone-notch" aria-hidden="true" />
         {children}

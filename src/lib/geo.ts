@@ -70,6 +70,49 @@ export function resampleLine(coords: LngLat[], n: number): LngLat[] {
   return out;
 }
 
+const M_PER_DEG = 111320;
+
+/** Local equirectangular projection of a point into metres relative to `origin`. */
+function localMetres(p: LngLat, origin: LngLat): [number, number] {
+  const kx = Math.cos((origin[1] * Math.PI) / 180);
+  return [(p[0] - origin[0]) * kx * M_PER_DEG, (p[1] - origin[1]) * M_PER_DEG];
+}
+
+/** Distance in metres from a point to a line (min over its segments). */
+export function distanceToLine(point: LngLat, coords: LngLat[]): number {
+  if (coords.length === 0) return Infinity;
+  if (coords.length === 1) return haversine(point, coords[0]);
+  let best = Infinity;
+  const [px, py] = [0, 0];
+  const a = localMetres(coords[0], point);
+  let ax = a[0];
+  let ay = a[1];
+  for (let i = 1; i < coords.length; i++) {
+    const b = localMetres(coords[i], point);
+    const bx = b[0];
+    const by = b[1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+    const cx = ax + dx * t;
+    const cy = ay + dy * t;
+    const d = Math.hypot(px - cx, py - cy);
+    if (d < best) best = d;
+    ax = bx;
+    ay = by;
+  }
+  return best;
+}
+
+/** Point `metres` away from `coord` along a compass bearing (degrees clockwise from north). */
+export function offsetPoint(coord: LngLat, metres: number, bearingDeg = 0): LngLat {
+  const br = (bearingDeg * Math.PI) / 180;
+  const dLat = (metres * Math.cos(br)) / M_PER_DEG;
+  const dLng = (metres * Math.sin(br)) / (M_PER_DEG * Math.cos((coord[1] * Math.PI) / 180));
+  return [coord[0] + dLng, coord[1] + dLat];
+}
+
 export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }

@@ -204,6 +204,168 @@ export function addDhundhLayers(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Story ride map: clear line hierarchy, filtered stops
+// ---------------------------------------------------------------------------
+
+export const RIDE_IDS = {
+  fastest: 'ride-fastest',
+  fastestGap: 'ride-fastest-gap',
+  dhundh: 'ride-dhundh',
+  dhundhGap: 'ride-dhundh-gap',
+  stopsOn: 'ride-stops-on',
+  stopsNear: 'ride-stops-near',
+} as const;
+
+export const RIDE_LAYERS = {
+  fastest: 'ride-fastest-line',
+  fastestGap: 'ride-fastest-gap-line',
+  dhundhGlow: 'ride-dhundh-glow',
+  dhundh: 'ride-dhundh-line',
+  dhundhGap: 'ride-dhundh-gap-line',
+  stopsNear: 'ride-stops-near-dot',
+  stopsOnGlow: 'ride-stops-on-glow',
+  stopsOn: 'ride-stops-on-dot',
+} as const;
+
+/**
+ * Layers for the pinned ride (story only): fastest route thin, dashed, mist;
+ * Dhundh's route thick, solid, sky with a soft glow; gaps solid coral; only the
+ * stops near either route, with stops on Dhundh's route larger and glowing.
+ * All route sources start empty — the ride draws them in step by step.
+ */
+export function addRideLayers(
+  map: maplibregl.Map,
+  data: { stopsOn: Stop[]; stopsNear: Stop[] },
+) {
+  const addSource = (id: string, data: GeoJSON.GeoJSON | FeatureCollection) => {
+    if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: data as never });
+  };
+  addSource(RIDE_IDS.fastest, lineFC([]));
+  addSource(RIDE_IDS.fastestGap, lineFC([]));
+  addSource(RIDE_IDS.dhundh, lineFC([]));
+  addSource(RIDE_IDS.dhundhGap, lineFC([]));
+  addSource(RIDE_IDS.stopsOn, stopsFC(data.stopsOn));
+  addSource(RIDE_IDS.stopsNear, stopsFC(data.stopsNear));
+
+  // 1) fastest route: 3 px, dashed, --mist at 70%
+  if (!map.getLayer(RIDE_LAYERS.fastest)) {
+    map.addLayer({
+      id: RIDE_LAYERS.fastest,
+      type: 'line',
+      source: RIDE_IDS.fastest,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': COLORS.mist,
+        'line-opacity': 0.7,
+        'line-width': 3,
+        'line-dasharray': [2.4, 2],
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // its longest gap drawn over it: solid --gap, 5 px
+  if (!map.getLayer(RIDE_LAYERS.fastestGap)) {
+    map.addLayer({
+      id: RIDE_LAYERS.fastestGap,
+      type: 'line',
+      source: RIDE_IDS.fastestGap,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': COLORS.gap,
+        'line-opacity': 1,
+        'line-width': 5,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // 2) Dhundh's route above the fastest: soft wider glow under a 6 px solid sky line
+  if (!map.getLayer(RIDE_LAYERS.dhundhGlow)) {
+    map.addLayer({
+      id: RIDE_LAYERS.dhundhGlow,
+      type: 'line',
+      source: RIDE_IDS.dhundh,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': COLORS.sky,
+        'line-width': 18,
+        'line-blur': 12,
+        'line-opacity': 0,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer(RIDE_LAYERS.dhundh)) {
+    map.addLayer({
+      id: RIDE_LAYERS.dhundh,
+      type: 'line',
+      source: RIDE_IDS.dhundh,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': COLORS.sky,
+        'line-opacity': 1,
+        'line-width': 6,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // its longest gap in --gap, solid 5 px
+  if (!map.getLayer(RIDE_LAYERS.dhundhGap)) {
+    map.addLayer({
+      id: RIDE_LAYERS.dhundhGap,
+      type: 'line',
+      source: RIDE_IDS.dhundhGap,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': COLORS.gap,
+        'line-opacity': 1,
+        'line-width': 5,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // 3) stops near only the fastest route: small and dim
+  if (!map.getLayer(RIDE_LAYERS.stopsNear)) {
+    map.addLayer({
+      id: RIDE_LAYERS.stopsNear,
+      type: 'circle',
+      source: RIDE_IDS.stopsNear,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': 2.6,
+        'circle-opacity': 0.55,
+        'circle-stroke-color': COLORS.night,
+        'circle-stroke-width': 0.8,
+        'circle-stroke-opacity': 0.55,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // stops on Dhundh's route: full ember dots with a glow
+  if (!map.getLayer(RIDE_LAYERS.stopsOnGlow)) {
+    map.addLayer({
+      id: RIDE_LAYERS.stopsOnGlow,
+      type: 'circle',
+      source: RIDE_IDS.stopsOn,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': 15,
+        'circle-blur': 1.15,
+        'circle-opacity': 0,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer(RIDE_LAYERS.stopsOn)) {
+    map.addLayer({
+      id: RIDE_LAYERS.stopsOn,
+      type: 'circle',
+      source: RIDE_IDS.stopsOn,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': 5,
+        'circle-opacity': 0,
+        'circle-stroke-color': COLORS.night,
+        'circle-stroke-width': 1.4,
+        'circle-stroke-opacity': 0,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+}
+
 export function setLayersVisible(map: maplibregl.Map, layerIds: readonly string[], visible: boolean) {
   const v = visible ? 'visible' : 'none';
   for (const id of layerIds) {

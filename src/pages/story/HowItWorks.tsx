@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import * as maplibregl from 'maplibre-gl';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import MapView from '../../components/MapView';
 import { SampleTag } from '../../components/MapChrome';
 import {
   formatGap,
@@ -15,13 +13,17 @@ import {
   getStops,
 } from '../../data/dhundh';
 import type { BlindSpots, LngLat, RoutePlan } from '../../data/dhundh';
-import { easeOutCubic, lerp, lerpLngLat, resampleLine } from '../../lib/geo';
-import { COLORS, fitToCoords, lineFC, stopsFC } from '../../lib/mapLayers';
+import { easeOutCubic, lerp } from '../../lib/geo';
+import { COLORS } from '../../lib/mapLayers';
 import { useReducedMotion } from '../../lib/motion';
 
 gsap.registerPlugin(ScrollTrigger);
 
 const MAP_CREDIT = '© OpenStreetMap contributors';
+
+const formatExtra = (v: number) => `+${formatMinutes(v)}`;
+const formatTrips = (v: number) => `${Math.round(v)}`;
+const formatGapText = (v: number) => formatGap(v);
 
 // ---------------------------------------------------------------------------
 // hooks
@@ -30,9 +32,21 @@ const MAP_CREDIT = '© OpenStreetMap contributors';
 function useReveal<T extends HTMLElement>(threshold = 0.22) {
   const ref = useRef<T | null>(null);
   const [shown, setShown] = useState(false);
+  const [near, setNear] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // mount the panel's SVG a little before it enters the viewport
+    const nearIo = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setNear(true);
+          nearIo.disconnect();
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    nearIo.observe(el);
     const io = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -43,40 +57,56 @@ function useReveal<T extends HTMLElement>(threshold = 0.22) {
       { threshold },
     );
     io.observe(el);
-    return () => io.disconnect();
+    return () => {
+      nearIo.disconnect();
+      io.disconnect();
+    };
   }, [threshold]);
-  return { ref, shown };
+  return { ref, shown, near };
 }
 
-/** Counts up from 0 when `started`, then tweens between values. */
-function useAnimatedNumber(target: number, started: boolean, duration = 900): number {
+/**
+ * Writes a count-up number straight into a DOM node — no React state per
+ * animation frame. Counts up from 0 the first time `started` is true, then
+ * tweens between values when `target` changes.
+ */
+function useCountText(target: number, started: boolean, format: (v: number) => string) {
   const reduced = useReducedMotion();
-  const [val, setVal] = useState(0);
+  const ref = useRef<HTMLSpanElement | null>(null);
   const curRef = useRef(0);
-  const rafRef = useRef(0);
+  const startedOnceRef = useRef(false);
+
   useEffect(() => {
-    if (!started) return;
-    if (reduced) {
-      curRef.current = target;
-      setVal(target);
+    const el = ref.current;
+    if (!el) return;
+    if (!started) {
+      el.textContent = format(0);
       return;
     }
-    const from = curRef.current;
+    if (reduced) {
+      curRef.current = target;
+      startedOnceRef.current = true;
+      el.textContent = format(target);
+      return;
+    }
+    const from = startedOnceRef.current ? curRef.current : 0;
+    const dur = startedOnceRef.current ? Math.min(520, 900) : 900;
+    startedOnceRef.current = true;
     const t0 = performance.now();
-    const dur = from === 0 ? duration : Math.min(duration, 520);
-    cancelAnimationFrame(rafRef.current);
+    let raf = 0;
     const step = (now: number) => {
       const t = Math.max(0, Math.min(1, (now - t0) / dur));
       const v = lerp(from, target, easeOutCubic(t));
       curRef.current = v;
-      setVal(v);
-      if (t < 1) rafRef.current = requestAnimationFrame(step);
+      el.textContent = format(v);
+      if (t < 1) raf = requestAnimationFrame(step);
       else curRef.current = target;
     };
-    rafRef.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [target, started, duration, reduced]);
-  return val;
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, started, reduced, format]);
+
+  return ref;
 }
 
 /** Progress of an element through the viewport (0 entering bottom, 1 leaving top), scrubbed. */
@@ -113,7 +143,73 @@ function useViewportProgress<T extends HTMLElement>(enabled: boolean) {
 }
 
 // ---------------------------------------------------------------------------
-// Panel 1 — gap-limited router (live mini map, pills toggle with scroll)
+// Static SVG map helpers
+// ---------------------------------------------------------------------------
+
+const VB_W = 400;
+const VB_H = 310;
+
+interface Projector {
+  x: (lng: number) => number;
+  y: (lat: number) => number;
+}
+
+function makeProjector(coords: LngLat[], pad = 18): Projector {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (const c of coords) {
+    if (c[0] < minLng) minLng = c[0];
+    if (c[1] < minLat) minLat = c[1];
+    if (c[0] > maxLng) maxLng = c[0];
+    if (c[1] > maxLat) maxLat = c[1];
+  }
+  const kx = Math.cos(((minLat + maxLat) / 2) * (Math.PI / 180));
+  const spanX = Math.max(1e-6, (maxLng - minLng) * kx);
+  const spanY = Math.max(1e-6, maxLat - minLat);
+  const s = Math.min((VB_W - pad * 2) / spanX, (VB_H - pad * 2) / spanY);
+  const offX = (VB_W - spanX * s) / 2;
+  const offY = (VB_H - spanY * s) / 2;
+  return {
+    x: (lng) => offX + (lng - minLng) * kx * s,
+    y: (lat) => VB_H - offY - (lat - minLat) * s,
+  };
+}
+
+function pathOf(coords: LngLat[], p: Projector): string {
+  if (!coords.length) return '';
+  let d = '';
+  for (let i = 0; i < coords.length; i++) {
+    d += `${i === 0 ? 'M' : 'L'}${p.x(coords[i][0]).toFixed(1)} ${p.y(coords[i][1]).toFixed(1)}`;
+    if (i < coords.length - 1) d += ' ';
+  }
+  return d;
+}
+
+function lerpColor(a: string, b: string, t: number): string {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  const c = pa.map((v, i) => Math.round(lerp(v, pb[i], Math.max(0, Math.min(1, t)))));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+function distColor(dist: number): string {
+  if (dist <= 700) return lerpColor(COLORS.sky, '#9fb0cf', dist / 700);
+  if (dist <= 1500) return lerpColor('#9fb0cf', COLORS.gap, (dist - 700) / 800);
+  return COLORS.gap;
+}
+
+/** Faint grid lines behind the drawn routes. */
+function SvgGrid() {
+  const lines = [];
+  for (let x = 40; x < VB_W; x += 40) lines.push(<line key={`v${x}`} x1={x} x2={x} y1={0} y2={VB_H} stroke="rgba(201,214,227,0.07)" strokeWidth="1" />);
+  for (let y = 40; y < VB_H; y += 40) lines.push(<line key={`h${y}`} x1={0} x2={VB_W} y1={y} y2={y} stroke="rgba(201,214,227,0.07)" strokeWidth="1" />);
+  return <g aria-hidden="true">{lines}</g>;
+}
+
+// ---------------------------------------------------------------------------
+// Panel 1 — gap-limited router (static SVG, pills toggle with scroll)
 // ---------------------------------------------------------------------------
 
 const PILL_LIMITS = [1500, 800, 500];
@@ -121,11 +217,8 @@ const PILL_LIMITS = [1500, 800, 500];
 function GapRouterPanel({ started }: { started: boolean }) {
   const reduced = useReducedMotion();
   const { ref: boxRef, subscribe } = useViewportProgress<HTMLDivElement>(!reduced);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const mapReadyRef = useRef(false);
   const plansRef = useRef<Record<number, RoutePlan>>({});
-  const displayedRef = useRef<LngLat[] | null>(null);
-  const morphRaf = useRef(0);
+  const [plans, setPlans] = useState<Record<number, RoutePlan> | null>(null);
   const pillRef = useRef(1);
   const [pill, setPill] = useState(1);
 
@@ -133,116 +226,23 @@ function GapRouterPanel({ started }: { started: boolean }) {
     let alive = true;
     (async () => {
       const { pickup, drop } = await getPlaces();
-      const plans = await Promise.all(PILL_LIMITS.map((l) => getRoutes(pickup, drop, l)));
+      const list = await Promise.all(PILL_LIMITS.map((l) => getRoutes(pickup, drop, l)));
       if (!alive) return;
       const map: Record<number, RoutePlan> = {};
-      plans.forEach((p, i) => (map[PILL_LIMITS[i]] = p));
+      list.forEach((p, i) => (map[PILL_LIMITS[i]] = p));
       plansRef.current = map;
-      const mapInst = mapRef.current;
-      if (mapInst && mapReadyRef.current) initLayers(mapInst);
-      applyPill(map[pillRef.current] ?? plans[1], false);
+      setPlans(map);
     })();
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const initLayers = useCallback((map: maplibregl.Map) => {
-    const plan = plansRef.current[PILL_LIMITS[pillRef.current]];
-    if (!plan || map.getSource('p1-fastest')) return;
-    map.addSource('p1-fastest', { type: 'geojson', data: lineFC(plan.fastest.geometry) as never });
-    map.addSource('p1-dhundh', { type: 'geojson', data: lineFC(plan.dhundh.geometry) as never });
-    map.addSource('p1-gap', { type: 'geojson', data: lineFC(plan.dhundh.gapSegment) as never });
-    map.addSource('p1-stops', { type: 'geojson', data: stopsFC(plan.stops) as never });
-    map.addLayer({
-      id: 'p1-fastest-line',
-      type: 'line',
-      source: 'p1-fastest',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': COLORS.mist, 'line-width': 2, 'line-opacity': 0.5 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p1-dhundh-glow',
-      type: 'line',
-      source: 'p1-dhundh',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': COLORS.sky, 'line-width': 9, 'line-blur': 8, 'line-opacity': 0.3 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p1-dhundh-line',
-      type: 'line',
-      source: 'p1-dhundh',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': COLORS.sky, 'line-width': 3.2, 'line-opacity': 1 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p1-gap-line',
-      type: 'line',
-      source: 'p1-gap',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': COLORS.gap, 'line-width': 4.2, 'line-opacity': 1 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p1-stops-glow',
-      type: 'circle',
-      source: 'p1-stops',
-      paint: { 'circle-color': COLORS.ember, 'circle-radius': 7, 'circle-blur': 1.1, 'circle-opacity': 0.3 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p1-stops-dot',
-      type: 'circle',
-      source: 'p1-stops',
-      paint: { 'circle-color': COLORS.ember, 'circle-radius': 2.3, 'circle-stroke-color': COLORS.night, 'circle-stroke-width': 0.8 },
-    } as maplibregl.LayerSpecification);
-    displayedRef.current = plan.dhundh.geometry;
-    fitToCoords(map, [...plan.fastest.geometry, ...plan.dhundh.geometry], 14, { maxZoom: 12.9 });
+  const selectPill = useCallback((index: number) => {
+    if (index === pillRef.current) return;
+    pillRef.current = index;
+    setPill(index);
   }, []);
-
-  const applyPill = useCallback(
-    (plan: RoutePlan | undefined, animate: boolean) => {
-      if (!plan) return;
-      const map = mapRef.current;
-      if (!map || !mapReadyRef.current) return;
-      const dSrc = map.getSource('p1-dhundh') as maplibregl.GeoJSONSource | undefined;
-      const gSrc = map.getSource('p1-gap') as maplibregl.GeoJSONSource | undefined;
-      if (!dSrc) return;
-      gSrc?.setData(lineFC(plan.dhundh.gapSegment) as never);
-      const target = plan.dhundh.geometry;
-      const from = displayedRef.current;
-      cancelAnimationFrame(morphRaf.current);
-      if (!animate || reduced || !from) {
-        displayedRef.current = target;
-        dSrc.setData(lineFC(target) as never);
-        return;
-      }
-      const N = 200;
-      const a = resampleLine(from, N);
-      const b = resampleLine(target, N);
-      const t0 = performance.now();
-      const step = (now: number) => {
-        const t = Math.max(0, Math.min(1, (now - t0) / 500));
-        const e = easeOutCubic(t);
-        const cur = a.map((p, i) => lerpLngLat(p, b[i], e));
-        displayedRef.current = cur;
-        dSrc.setData(lineFC(cur) as never);
-        if (t < 1) morphRaf.current = requestAnimationFrame(step);
-        else displayedRef.current = target;
-      };
-      morphRaf.current = requestAnimationFrame(step);
-    },
-    [reduced],
-  );
-
-  const selectPill = useCallback(
-    (index: number) => {
-      if (index === pillRef.current) return;
-      pillRef.current = index;
-      setPill(index);
-      applyPill(plansRef.current[PILL_LIMITS[index]], true);
-    },
-    [applyPill],
-  );
 
   // scroll-scrubbed pill toggle
   useEffect(() => {
@@ -253,41 +253,53 @@ function GapRouterPanel({ started }: { started: boolean }) {
     });
   }, [reduced, subscribe, selectPill]);
 
-  const handleReady = useCallback(
-    (map: maplibregl.Map) => {
-      mapRef.current = map;
-      mapReadyRef.current = true;
-      initLayers(map);
-    },
-    [initLayers],
-  );
+  const active = plans ? plans[PILL_LIMITS[pill]] : null;
+  const proj = useMemo(() => {
+    if (!plans) return null;
+    const all = PILL_LIMITS.flatMap((l) => [...plans[l].fastest.geometry, ...plans[l].dhundh.geometry]);
+    return makeProjector(all, 22);
+  }, [plans]);
 
-  const current = plansRef.current[PILL_LIMITS[pill]];
-  const gapVal = useAnimatedNumber(current?.dhundh.longestGapM ?? 0, started);
-  const extraVal = useAnimatedNumber(current?.extraMinutes ?? 0, started);
+  const gapVal = useCountText(active?.dhundh.longestGapM ?? 0, started, formatGapText);
+  const extraVal = useCountText(active?.extraMinutes ?? 0, started, formatExtra);
 
   return (
-    <div ref={boxRef} className="absolute inset-0">
-      <MapView
-        className="absolute inset-0"
-        center={[77.217, 28.61]}
-        zoom={12.2}
-        interactive={false}
-        minimal
-        sky={false}
-        onReady={handleReady}
-        ariaLabel="Small map: the route redraws as the gap limit changes"
-      />
+    <div ref={boxRef} className="absolute inset-0 bg-night">
+      <SvgGrid />
+      {plans && proj && (
+        <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid meet" aria-label="Static drawing of the route changing as the gap limit changes">
+          {/* fastest route: static in --mist */}
+          <path d={pathOf(plans[PILL_LIMITS[1]].fastest.geometry, proj)} fill="none" stroke={COLORS.mist} strokeWidth="2" strokeOpacity="0.45" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Dhundh's route for each limit, cross-faded by pill */}
+          {PILL_LIMITS.map((limit, i) => {
+            const plan = plans[limit];
+            return (
+              <g key={limit} style={{ opacity: pill === i ? 1 : 0, transition: 'opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1)' }}>
+                <path d={pathOf(plan.dhundh.geometry, proj)} fill="none" stroke={COLORS.sky} strokeWidth="9" strokeOpacity="0.16" strokeLinecap="round" strokeLinejoin="round" />
+                <path d={pathOf(plan.dhundh.geometry, proj)} fill="none" stroke={COLORS.sky} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+                <path d={pathOf(plan.dhundh.gapSegment, proj)} fill="none" stroke={COLORS.gap} strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round" />
+              </g>
+            );
+          })}
+          {/* mapped stops: amber dots with a soft glow */}
+          {plan1Stops(plans).map((s) => (
+            <g key={s.id}>
+              <circle cx={proj.x(s.coord[0])} cy={proj.y(s.coord[1])} r="7" fill={COLORS.ember} opacity="0.18" />
+              <circle cx={proj.x(s.coord[0])} cy={proj.y(s.coord[1])} r="2.2" fill={COLORS.ember} stroke={COLORS.night} strokeWidth="0.8" />
+            </g>
+          ))}
+        </svg>
+      )}
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_top,rgba(11,18,32,0.82),transparent_55%)]" />
 
       {/* limit pills */}
-      <div className="absolute left-3 top-3 z-10 flex items-center gap-1.5">
+      <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1">
         {PILL_LIMITS.map((limit, i) => (
           <button
             key={limit}
             type="button"
             onClick={() => selectPill(i)}
-            className={`mono-num rounded-full border px-2.5 py-1 text-[11px] transition-colors duration-300 ${
+            className={`mono-num rounded-full border px-2 py-[3px] text-[10px] transition-colors duration-300 ${
               pill === i
                 ? 'border-sky bg-sky text-night'
                 : 'border-white/15 bg-night/70 text-mist/80 hover:text-frost'
@@ -298,16 +310,20 @@ function GapRouterPanel({ started }: { started: boolean }) {
         ))}
       </div>
 
-      <SampleTag className="absolute right-3 top-3 z-10 !text-[9px]" />
+      <SampleTag className="absolute right-2.5 top-2.5 z-10 !gap-1.5 !px-2 !py-1 !text-[8.5px]" />
 
       <div className="holo absolute bottom-3 left-3 z-10 rounded-lg px-3 py-2.5">
         <div className="flex items-baseline gap-3">
           <span className="mono-label text-[9px] text-mist/70">Longest gap</span>
-          <span className="mono-num text-[15px] font-medium leading-none text-gap">{formatGap(gapVal)}</span>
+          <span className="mono-num text-[15px] font-medium leading-none text-gap">
+            <span ref={gapVal} />
+          </span>
         </div>
         <div className="mt-1.5 flex items-baseline gap-3">
           <span className="mono-label text-[9px] text-mist/70">Extra time</span>
-          <span className="mono-num text-[13px] leading-none text-frost">+{formatMinutes(extraVal)}</span>
+          <span className="mono-num text-[13px] leading-none text-frost">
+            <span ref={extraVal} />
+          </span>
         </div>
       </div>
 
@@ -318,15 +334,31 @@ function GapRouterPanel({ started }: { started: boolean }) {
   );
 }
 
+function plan1Stops(plans: Record<number, RoutePlan>) {
+  return plans[PILL_LIMITS[0]]?.stops ?? [];
+}
+
 // ---------------------------------------------------------------------------
 // Panel 2 — minutes for metres (SVG curve, dot scrubbed by scroll)
 // ---------------------------------------------------------------------------
+
+const CURVE_W = 400;
+const CURVE_H = 250;
 
 function MinutesCurvePanel({ started }: { started: boolean }) {
   const reduced = useReducedMotion();
   const { ref: boxRef, subscribe } = useViewportProgress<HTMLDivElement>(!reduced);
   const [data, setData] = useState<{ gapM: number; extraMin: number }[]>([]);
-  const [scrub, setScrub] = useState(0.5);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  const dotRef = useRef<SVGGElement | null>(null);
+  const dropRef = useRef<SVGLineElement | null>(null);
+  const gapTextRef = useRef<HTMLSpanElement | null>(null);
+  const extraTextRef = useRef<HTMLSpanElement | null>(null);
+  const scrubRef = useRef(0.5);
+  const startedOnceRef = useRef(false);
+  const countRafRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -346,17 +378,8 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (reduced) return;
-    return subscribe((p) => {
-      // dot travels the curve as the block passes through the viewport
-      const t = Math.max(0, Math.min(1, (p - 0.18) / 0.64));
-      setScrub(t);
-    });
-  }, [reduced, subscribe]);
-
-  const W = 400;
-  const H = 250;
+  const W = CURVE_W;
+  const H = CURVE_H;
   const padL = 40;
   const padR = 16;
   const padT = 20;
@@ -366,7 +389,7 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
   const x = (gapM: number) => padL + (1 - gapM / maxGap) * (W - padL - padR);
   const y = (extra: number) => H - padB - (extra / maxExtra) * (H - padT - padB);
 
-  // smooth path through the points (monotone-ish cubic using Catmull-Rom)
+  // smooth path through the points (Catmull-Rom)
   const path = useMemo(() => {
     if (data.length < 2) return '';
     const pts = data.map((d) => [x(d.gapM), y(d.extraMin)] as const);
@@ -386,22 +409,70 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
-  // position along the point sequence for the scrubbed dot (and the readout)
-  const dot = useMemo(() => {
-    if (data.length < 2) return { x: 0, y: 0, gapM: 0, extraMin: 0 };
-    const seg = scrub * (data.length - 1);
-    const i = Math.min(data.length - 2, Math.floor(seg));
-    const f = seg - i;
-    const a = data[i];
-    const b = data[i + 1];
-    const gapM = lerp(a.gapM, b.gapM, f);
-    const extraMin = lerp(a.extraMin, b.extraMin, f);
-    return { x: x(gapM), y: y(extraMin), gapM, extraMin };
+  // Update the scrubbed dot and readouts directly in the DOM (no React state per scroll).
+  const applyDot = useCallback(
+    (scrub: number, scale: number) => {
+      const pts = dataRef.current;
+      const dotG = dotRef.current;
+      const dropLine = dropRef.current;
+      const gapEl = gapTextRef.current;
+      const extraEl = extraTextRef.current;
+      if (pts.length < 2) return;
+      const seg = scrub * (pts.length - 1);
+      const i = Math.min(pts.length - 2, Math.floor(seg));
+      const f = seg - i;
+      const gapM = lerp(pts[i].gapM, pts[i + 1].gapM, f);
+      const extraMin = lerp(pts[i].extraMin, pts[i + 1].extraMin, f);
+      const px = x(gapM);
+      const py = y(extraMin);
+      if (dotG) dotG.setAttribute('transform', `translate(${px.toFixed(1)} ${py.toFixed(1)})`);
+      if (dropLine) {
+        dropLine.setAttribute('x1', px.toFixed(1));
+        dropLine.setAttribute('x2', px.toFixed(1));
+        dropLine.setAttribute('y1', py.toFixed(1));
+      }
+      if (gapEl) gapEl.textContent = formatGap(gapM * scale);
+      if (extraEl) extraEl.textContent = `+${formatMinutes(extraMin * scale)}`;
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, scrub]);
+    [],
+  );
 
-  const countExtra = useAnimatedNumber(dot.extraMin, started, 700);
-  const countGap = useAnimatedNumber(dot.gapM, started, 700);
+  // initial paint once data arrives
+  useEffect(() => {
+    if (data.length >= 2) applyDot(scrubRef.current, startedOnceRef.current ? 1 : 0);
+  }, [data, applyDot]);
+
+  // scroll scrub -> direct DOM updates
+  useEffect(() => {
+    if (reduced) return;
+    return subscribe((p) => {
+      const t = Math.max(0, Math.min(1, (p - 0.18) / 0.64));
+      scrubRef.current = t;
+      applyDot(t, startedOnceRef.current ? 1 : 0);
+    });
+  }, [reduced, subscribe, applyDot]);
+
+  // count up when the block first appears
+  useEffect(() => {
+    if (!started) return;
+    if (reduced) {
+      startedOnceRef.current = true;
+      applyDot(scrubRef.current, 1);
+      return;
+    }
+    if (startedOnceRef.current) return;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const t = Math.max(0, Math.min(1, (now - t0) / 900));
+      const e = easeOutCubic(t);
+      applyDot(scrubRef.current, e);
+      if (t < 1) countRafRef.current = requestAnimationFrame(step);
+      else startedOnceRef.current = true;
+    };
+    countRafRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(countRafRef.current);
+  }, [started, reduced, applyDot]);
 
   return (
     <div ref={boxRef} className="absolute inset-0 bg-deep/60">
@@ -428,7 +499,7 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
             </text>
           </g>
         ))}
-        <text x={padL - 8} y={padT - 8} textAnchor="end" className="mono-label" fontSize="7.5" fill="rgba(201,214,227,0.75)">
+        <text x={6} y={padT - 8} textAnchor="start" className="mono-label" fontSize="7.5" fill="rgba(201,214,227,0.75)">
           extra
         </text>
         <text x={W - padR} y={H - 4} textAnchor="end" className="mono-label" fontSize="7.5" fill="rgba(201,214,227,0.75)">
@@ -438,7 +509,7 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
         {/* the curve */}
         {path && (
           <>
-            <path d={path} fill="none" stroke={COLORS.sky} strokeWidth="7" strokeOpacity="0.22" strokeLinecap="round" style={{ filter: 'blur(4px)' }} />
+            <path d={path} fill="none" stroke={COLORS.sky} strokeWidth="7" strokeOpacity="0.22" strokeLinecap="round" />
             <path d={path} fill="none" stroke={COLORS.sky} strokeWidth="2.4" strokeLinecap="round" />
           </>
         )}
@@ -451,9 +522,11 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
         {/* scrubbed dot: coral drop line marks the longest gap on the x axis */}
         {data.length > 0 && (
           <>
-            <line x1={dot.x} x2={dot.x} y1={dot.y} y2={H - padB} stroke={COLORS.gap} strokeWidth="1.2" strokeDasharray="3 3" opacity="0.85" />
-            <circle cx={dot.x} cy={dot.y} r="11" fill={COLORS.ice} opacity="0.14" />
-            <circle cx={dot.x} cy={dot.y} r="5.2" fill={COLORS.ice} stroke={COLORS.sky} strokeWidth="2" />
+            <line ref={dropRef} x1={0} x2={0} y1={0} y2={H - padB} stroke={COLORS.gap} strokeWidth="1.2" strokeDasharray="3 3" opacity="0.85" />
+            <g ref={dotRef} transform={`translate(${x(0)} ${y(0)})`}>
+              <circle cx="0" cy="0" r="11" fill={COLORS.ice} opacity="0.14" />
+              <circle cx="0" cy="0" r="5.2" fill={COLORS.ice} stroke={COLORS.sky} strokeWidth="2" />
+            </g>
           </>
         )}
       </svg>
@@ -461,11 +534,15 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
       <div className="holo absolute bottom-3 left-3 z-10 rounded-lg px-3 py-2.5">
         <div className="flex items-baseline gap-3">
           <span className="mono-label text-[9px] text-mist/70">Longest gap</span>
-          <span className="mono-num text-[15px] font-medium leading-none text-gap">{formatGap(countGap)}</span>
+          <span className="mono-num text-[15px] font-medium leading-none text-gap">
+            <span ref={gapTextRef} />
+          </span>
         </div>
         <div className="mt-1.5 flex items-baseline gap-3">
           <span className="mono-label text-[9px] text-mist/70">Extra time</span>
-          <span className="mono-num text-[13px] leading-none text-frost">+{formatMinutes(countExtra)}</span>
+          <span className="mono-num text-[13px] leading-none text-frost">
+            <span ref={extraTextRef} />
+          </span>
         </div>
       </div>
     </div>
@@ -473,14 +550,10 @@ function MinutesCurvePanel({ started }: { started: boolean }) {
 }
 
 // ---------------------------------------------------------------------------
-// Panel 3 — blind-spot map (roads fade sky -> gap, suggested rest point pulses)
+// Panel 3 — blind-spot map (static SVG, roads fade sky -> gap, suggested rest point pulses)
 // ---------------------------------------------------------------------------
 
-const blindColorExpr = ['interpolate', ['linear'], ['get', 'dist'], 0, COLORS.sky, 700, '#9fb0cf', 1500, COLORS.gap, 2600, COLORS.gap];
-
 function BlindSpotPanel({ started }: { started: boolean }) {
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const blindRef = useRef<BlindSpots | null>(null);
   const [blind, setBlind] = useState<BlindSpots | null>(null);
 
   useEffect(() => {
@@ -489,95 +562,87 @@ function BlindSpotPanel({ started }: { started: boolean }) {
       const { pickup, drop } = await getPlaces();
       const b = await getBlindSpots(pickup, drop);
       if (!alive) return;
-      blindRef.current = b;
       setBlind(b);
-      const map = mapRef.current;
-      if (map && map.isStyleLoaded()) initLayers(map, b);
     })();
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const initLayers = useCallback((map: maplibregl.Map, b: BlindSpots) => {
-    if (map.getSource('p3-blind')) return;
-    map.addSource('p3-blind', { type: 'geojson', data: { type: 'FeatureCollection', features: b.roads.map((r) => ({ type: 'Feature', properties: { dist: r.dist }, geometry: { type: 'LineString', coordinates: r.coords } })) } as never });
-    map.addSource('p3-stops', { type: 'geojson', data: stopsFC(getStops()) as never });
-    map.addLayer({
-      id: 'p3-blind-glow',
-      type: 'line',
-      source: 'p3-blind',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': blindColorExpr as never, 'line-width': 11, 'line-blur': 10, 'line-opacity': 0.25 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p3-blind-line',
-      type: 'line',
-      source: 'p3-blind',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': blindColorExpr as never, 'line-width': 2.4, 'line-opacity': 0.85 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p3-stops-glow',
-      type: 'circle',
-      source: 'p3-stops',
-      paint: { 'circle-color': COLORS.ember, 'circle-radius': 6, 'circle-blur': 1.1, 'circle-opacity': 0.28 },
-    } as maplibregl.LayerSpecification);
-    map.addLayer({
-      id: 'p3-stops-dot',
-      type: 'circle',
-      source: 'p3-stops',
-      paint: { 'circle-color': COLORS.ember, 'circle-radius': 2.1, 'circle-stroke-color': COLORS.night, 'circle-stroke-width': 0.7 },
-    } as maplibregl.LayerSpecification);
+  const stops = useMemo(() => getStops(), []);
+  const proj = useMemo(() => {
+    if (!blind) return null;
+    const all = [...blind.roads.flatMap((r) => r.coords), ...stops.map((s) => s.coord), blind.suggestion.coord];
+    return makeProjector(all, 22);
+  }, [blind, stops]);
 
-    const el = document.createElement('div');
-    el.className = 'map-marker';
-    el.innerHTML = `
-      <div style="position:relative;width:14px;height:14px">
-        <span class="ember-pulse"></span>
-        <span class="ember-pulse delay"></span>
-        <span style="position:absolute;left:50%;top:50%;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:#FFB547;border:2px solid #0B1220;box-shadow:0 0 16px rgba(255,181,71,0.95)"></span>
-      </div>`;
-    new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat(b.suggestion.coord).addTo(map);
-
-    fitToCoords(map, b.roads.flatMap((r) => r.coords), 16, { maxZoom: 12.4 });
-  }, []);
-
-  const handleReady = useCallback(
-    (map: maplibregl.Map) => {
-      mapRef.current = map;
-      if (blindRef.current) initLayers(map, blindRef.current);
-    },
-    [initLayers],
-  );
-
-  const gapVal = useAnimatedNumber(blind?.suggestion.sampleGapBeforeM ?? 0, started);
-  const tripsVal = useAnimatedNumber(blind?.suggestion.sampleTripsHelpedPerDay ?? 0, started);
+  const gapVal = useCountText(blind?.suggestion.sampleGapBeforeM ?? 0, started, formatGapText);
+  const tripsVal = useCountText(blind?.suggestion.sampleTripsHelpedPerDay ?? 0, started, formatTrips);
 
   return (
-    <div className="absolute inset-0">
-      <MapView
-        className="absolute inset-0"
-        center={[77.217, 28.61]}
-        zoom={12}
-        interactive={false}
-        minimal
-        sky={false}
-        onReady={handleReady}
-        ariaLabel="Small map: roads coloured by distance to the nearest mapped stop"
-      />
+    <div className="absolute inset-0 bg-night">
+      <SvgGrid />
+      {blind && proj && (
+        <>
+          <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid meet" aria-label="Static drawing: roads coloured by distance to the nearest mapped stop">
+            {blind.roads.map((r, i) => (
+              <g key={i}>
+                <path d={pathOf(r.coords, proj)} fill="none" stroke={distColor(r.dist)} strokeWidth="8" strokeOpacity="0.16" strokeLinecap="round" strokeLinejoin="round" />
+                <path d={pathOf(r.coords, proj)} fill="none" stroke={distColor(r.dist)} strokeWidth="2.2" strokeOpacity="0.85" strokeLinecap="round" strokeLinejoin="round" />
+              </g>
+            ))}
+            {stops.map((s) => (
+              <g key={s.id}>
+                <circle cx={proj.x(s.coord[0])} cy={proj.y(s.coord[1])} r="6" fill={COLORS.ember} opacity="0.2" />
+                <circle cx={proj.x(s.coord[0])} cy={proj.y(s.coord[1])} r="2" fill={COLORS.ember} stroke={COLORS.night} strokeWidth="0.7" />
+              </g>
+            ))}
+          </svg>
+          {/* suggested rest point: pulsing ember marker */}
+          <div
+            className="pointer-events-none absolute"
+            style={{
+              left: `${(proj.x(blind.suggestion.coord[0]) / VB_W) * 100}%`,
+              top: `${(proj.y(blind.suggestion.coord[1]) / VB_H) * 100}%`,
+            }}
+            aria-hidden="true"
+          >
+            <div style={{ position: 'relative', width: 14, height: 14, transform: 'translate(-50%, -50%)' }}>
+              <span className="ember-pulse" />
+              <span className="ember-pulse delay" />
+              <span
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  width: 11,
+                  height: 11,
+                  margin: '-5.5px 0 0 -5.5px',
+                  borderRadius: '50%',
+                  background: '#FFB547',
+                  border: '2px solid #0B1220',
+                  boxShadow: '0 0 16px rgba(255,181,71,0.95)',
+                }}
+              />
+            </div>
+          </div>
+        </>
+      )}
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_top,rgba(11,18,32,0.82),transparent_55%)]" />
-      <SampleTag className="absolute right-3 top-3 z-10 !text-[9px]" />
+      <SampleTag className="absolute right-2.5 top-2.5 z-10 !gap-1.5 !px-2 !py-1 !text-[8.5px]" />
 
       <div className="holo absolute bottom-3 left-3 z-10 rounded-lg px-3 py-2.5">
         <div className="flex items-baseline gap-3">
           <span className="mono-label text-[9px] text-mist/70">Gap at suggestion</span>
-          <span className="mono-num text-[15px] font-medium leading-none text-gap">{formatGap(gapVal)}</span>
+          <span className="mono-num text-[15px] font-medium leading-none text-gap">
+            <span ref={gapVal} />
+          </span>
         </div>
         <div className="mt-1.5 flex items-baseline gap-3">
           <span className="mono-label text-[9px] text-mist/70">Trips helped / day</span>
-          <span className="mono-num text-[13px] leading-none text-frost">{Math.round(tripsVal)} <span className="text-mist/70 text-[10px]">sample</span></span>
+          <span className="mono-num text-[13px] leading-none text-frost">
+            <span ref={tripsVal} /> <span className="text-[10px] text-mist/70">sample</span>
+          </span>
         </div>
       </div>
 
@@ -587,7 +652,6 @@ function BlindSpotPanel({ started }: { started: boolean }) {
     </div>
   );
 }
-
 
 // ---------------------------------------------------------------------------
 // section
@@ -604,11 +668,11 @@ function Block({
   description: string;
   children: (started: boolean) => ReactNode;
 }) {
-  const { ref, shown } = useReveal<HTMLElement>(0.2);
+  const { ref, shown, near } = useReveal<HTMLElement>(0.2);
   return (
     <article ref={ref} className="reveal-up" data-shown={shown}>
       <div className="holo relative aspect-[4/3.1] overflow-hidden rounded-2xl">
-        {children(shown)}
+        {near ? children(shown) : null}
       </div>
       <div className="mt-5 flex items-baseline gap-3">
         <span className="mono-label text-[10px] text-slate">{index}</span>

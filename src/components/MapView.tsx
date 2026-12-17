@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import '../lib/maplibre';
 import { getMapStyle } from '../lib/mapStyle';
 
 export interface MapViewProps {
@@ -61,6 +62,7 @@ export default function MapView({
       attributionControl: false,
       maxPitch: 70,
       fadeDuration: 0,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
       validateStyle: false,
     });
     mapRef.current = map;

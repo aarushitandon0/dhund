@@ -14,7 +14,7 @@ import {
   getRoutes,
 } from '../data/dhundh';
 import type { BlindSpots, GapOption, LngLat, Place, RiderSnapshot, RoutePlan } from '../data/dhundh';
-import { easeOutCubic, lerp, lerpLngLat, resampleLine } from '../lib/geo';
+import { easeOutCubic, lerpLngLat, resampleLine } from '../lib/geo';
 import { useMediaQuery, useReducedMotion } from '../lib/motion';
 import {
   IDS,
@@ -25,6 +25,7 @@ import {
   setLayersVisible,
 } from '../lib/mapLayers';
 import PlannerPanel from './app/PlannerPanel';
+import { useTweenedDisplay, type PlannerDisplay } from './app/display';
 import { CustomerPhone, RiderPhone } from './app/PhoneViews';
 import BlindSpotsPanel from './app/BlindSpotsPanel';
 
@@ -36,36 +37,6 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'customer', label: 'Customer view', short: 'Customer' },
   { id: 'blind', label: 'Blind spots', short: 'Blind spots' },
 ];
-
-function useTweenedNumbers(targets: number[], duration = 500, enabled = true): number[] {
-  const [vals, setVals] = useState<number[]>(targets);
-  const fromRef = useRef<number[]>(targets);
-  const rafRef = useRef(0);
-  const key = targets.join(',');
-  useEffect(() => {
-    if (!enabled) {
-      fromRef.current = targets;
-      setVals(targets);
-      return;
-    }
-    const from = fromRef.current;
-    const t0 = performance.now();
-    cancelAnimationFrame(rafRef.current);
-    const step = (now: number) => {
-      const t = Math.max(0, Math.min(1, (now - t0) / duration));
-      const e = easeOutCubic(t);
-      const next = targets.map((v, i) => lerp(from[i] ?? v, v, e));
-      fromRef.current = next;
-      setVals(next);
-      if (t < 1) rafRef.current = requestAnimationFrame(step);
-      else fromRef.current = targets;
-    };
-    rafRef.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, duration, enabled]);
-  return vals;
-}
 
 function markerEl(html: string): HTMLDivElement {
   const el = document.createElement('div');
@@ -286,25 +257,21 @@ export default function AppPage() {
     return out;
   }, []);
 
-  // ---- tweened result numbers ---------------------------------------------
-  const targets = useMemo(
+  // ---- tweened result numbers (written straight to the DOM via the store) --
+  const targets = useMemo<PlannerDisplay>(
     () =>
       plan
-        ? [plan.fastest.longestGapM, plan.dhundh.longestGapM, plan.extraMinutes, plan.arrivalMin, plan.fastestArrivalMin]
-        : [0, 0, 0, 0, 0],
+        ? {
+            fastestGap: plan.fastest.longestGapM,
+            dhundhGap: plan.dhundh.longestGapM,
+            extraMin: plan.extraMinutes,
+            arrivalMin: plan.arrivalMin,
+            fastestArrivalMin: plan.fastestArrivalMin,
+          }
+        : { fastestGap: 0, dhundhGap: 0, extraMin: 0, arrivalMin: 0, fastestArrivalMin: 0 },
     [plan],
   );
-  const tweened = useTweenedNumbers(targets, 500, !reduced);
-  const display = useMemo(
-    () => ({
-      fastestGap: tweened[0],
-      dhundhGap: tweened[1],
-      extraMin: tweened[2],
-      arrivalMin: tweened[3],
-      fastestArrivalMin: tweened[4],
-    }),
-    [tweened],
-  );
+  const display = useTweenedDisplay(targets, !reduced);
 
   const isBlind = tab === 'blind';
   const fogDensity = fogOn ? (isBlind ? 0.26 : 0.72) : 0;

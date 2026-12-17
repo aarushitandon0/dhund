@@ -2,63 +2,312 @@ import { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import FogCanvas from '../../components/FogCanvas';
-import { useReducedMotion } from '../../lib/motion';
+import { useIsMobile, useReducedMotion } from '../../lib/motion';
+import { scrollToTarget } from '../../lib/scroll';
 
 gsap.registerPlugin(ScrollTrigger);
 
+const HEADLINE = '6:00 AM';
+const VISIBILITY_START = 1000;
+const VISIBILITY_END = 50;
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const smooth = (t: number) => {
+  const c = clamp01(t);
+  return c * c * (3 - 2 * c);
+};
+
 export default function Opening() {
+  const reduced = useReducedMotion();
+  const isMobile = useIsMobile();
+
   const sectionRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
+  const headlineRef = useRef<HTMLHeadingElement>(null);
+  const visRef = useRef<HTMLDivElement>(null);
+  const subRef = useRef<HTMLParagraphElement>(null);
+  const counterRef = useRef<HTMLSpanElement>(null);
+  const cueRef = useRef<HTMLButtonElement>(null);
+  const ringRef = useRef<SVGSVGElement>(null);
+  const arrowRef = useRef<SVGSVGElement>(null);
+  const fogRef = useRef<HTMLDivElement>(null);
+  const fogCursorRef = useRef<HTMLDivElement>(null);
+  const fogPartRef = useRef<HTMLDivElement>(null);
+  const beamLeftRef = useRef<HTMLDivElement>(null);
+  const beamRightRef = useRef<HTMLDivElement>(null);
 
+  // ---- entry animation, headlight cursor, scroll cue ------------------------
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const chars = headlineRef.current ? Array.from(headlineRef.current.querySelectorAll<HTMLElement>('[data-char]')) : [];
+    const fog = fogRef.current;
+    const cursorEl = fogCursorRef.current;
+    const counterEl = counterRef.current;
+
+    if (reduced) {
+      if (counterEl) counterEl.textContent = `${VISIBILITY_END} m`;
+      const tl = gsap.timeline();
+      tl.fromTo([headlineRef.current, visRef.current, subRef.current], { opacity: 0 }, { opacity: 1, duration: 0.5, stagger: 0.12, ease: 'power2.out' });
+      return () => {
+        tl.kill();
+      };
+    }
+
+    // 1-4: fog fades in, characters rise, counter counts 1000 m -> 50 m while
+    // the fog thickens, sub-line fades in last. About 1.6 s in total.
+    const counter = { v: VISIBILITY_START };
+    if (counterEl) counterEl.textContent = `${VISIBILITY_START} m`;
+    const tl = gsap.timeline();
+    if (fog) tl.fromTo(fog, { opacity: 0 }, { opacity: 0.72, duration: 0.85, ease: 'power2.out' }, 0);
+    tl.fromTo(chars, { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 1.0, stagger: 0.04, ease: 'expo.out' }, 0.12);
+    tl.fromTo(
+      counter,
+      { v: VISIBILITY_START },
+      {
+        v: VISIBILITY_END,
+        duration: 1.05,
+        ease: 'power2.out',
+        onUpdate: () => {
+          if (counterEl) counterEl.textContent = `${Math.round(counter.v)} m`;
+        },
+      },
+      0.2,
+    );
+    // the fog thickens as the counter drops
+    if (fog) tl.to(fog, { opacity: 1, duration: 1.05, ease: 'power2.inOut' }, 0.2);
+    tl.fromTo(subRef.current, { opacity: 0 }, { opacity: 1, duration: 0.55, ease: 'power2.out' }, 1.0);
+    tl.fromTo(cueRef.current, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.95);
+    if (visRef.current) tl.fromTo(visRef.current, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.3);
+
+    // Headlight cursor: a soft circle clears the fog around the pointer via
+    // CSS variables on the fog layer, followed smoothly with gsap.quickTo.
+    const cursor = { x: -999, y: -999 };
+    const applyCursor = () => {
+      if (!cursorEl) return;
+      cursorEl.style.setProperty('--hx', `${cursor.x.toFixed(1)}px`);
+      cursorEl.style.setProperty('--hy', `${cursor.y.toFixed(1)}px`);
+    };
+    const moveX = gsap.quickTo(cursor, 'x', { duration: 0.45, ease: 'power3.out', onUpdate: applyCursor });
+    const moveY = gsap.quickTo(cursor, 'y', { duration: 0.45, ease: 'power3.out', onUpdate: applyCursor });
+    let pointerSeen = false;
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const rect = section.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (!pointerSeen) {
+        pointerSeen = true;
+        cursor.x = x;
+        cursor.y = y;
+        applyCursor();
+      } else {
+        moveX(x);
+        moveY(y);
+      }
+    };
+
+    const coarse = typeof window !== 'undefined' && window.matchMedia('(hover: none), (pointer: coarse)').matches;
+    let drift: gsap.core.Tween | null = null;
+    if (coarse) {
+      // Touch screens: a slow-drifting circle does the same job.
+      const driftState = { x: 0.5, y: 0.46 };
+      const applyDrift = () => {
+        if (!cursorEl) return;
+        cursorEl.style.setProperty('--hx', `${(driftState.x * section.clientWidth).toFixed(1)}px`);
+        cursorEl.style.setProperty('--hy', `${(driftState.y * section.clientHeight).toFixed(1)}px`);
+      };
+      applyDrift();
+      drift = gsap.to(driftState, {
+        x: 0.68,
+        y: 0.56,
+        duration: 7,
+        ease: 'sine.inOut',
+        repeat: -1,
+        yoyo: true,
+        onUpdate: applyDrift,
+      });
+      // start the drift from the left side
+      gsap.set(driftState, { x: 0.32, y: 0.42 });
+      applyDrift();
+    } else {
+      section.addEventListener('pointermove', onPointerMove);
+    }
+
+    // Scroll cue: slow ring rotation, gentle arrow bob, hover speeds the ring up.
+    const ringTween = ringRef.current
+      ? gsap.to(ringRef.current, { rotation: 360, duration: 18, repeat: -1, ease: 'none', transformOrigin: '50% 50%' })
+      : null;
+    const arrowTween = arrowRef.current
+      ? gsap.to(arrowRef.current, { y: 5, duration: 1.15, repeat: -1, yoyo: true, ease: 'sine.inOut' })
+      : null;
+    const cue = cueRef.current;
+    const onEnter = () => ringTween?.timeScale(3.5);
+    const onLeave = () => ringTween?.timeScale(1);
+    cue?.addEventListener('mouseenter', onEnter);
+    cue?.addEventListener('mouseleave', onLeave);
+    cue?.addEventListener('focus', onEnter);
+    cue?.addEventListener('blur', onLeave);
+
+    return () => {
+      tl.kill();
+      ringTween?.kill();
+      arrowTween?.kill();
+      drift?.kill();
+      section.removeEventListener('pointermove', onPointerMove);
+      cue?.removeEventListener('mouseenter', onEnter);
+      cue?.removeEventListener('mouseleave', onLeave);
+      cue?.removeEventListener('focus', onEnter);
+      cue?.removeEventListener('blur', onLeave);
+    };
+  }, [reduced]);
+
+  // ---- leaving the opening (scroll-scrubbed) --------------------------------
   useEffect(() => {
     if (reduced) return;
-    const ctx = gsap.context(() => {
-      gsap.to(contentRef.current, {
-        opacity: 0,
-        y: -36,
-        ease: 'none',
-        scrollTrigger: {
-          trigger: sectionRef.current,
-          start: 'top top',
-          end: '75% top',
-          scrub: true,
-        },
-      });
-    }, sectionRef);
-    return () => ctx.revert();
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const applyExit = (raw: number) => {
+      const p = clamp01(raw);
+      // headline grows slightly and fades into the fog
+      const headT = smooth(p / 0.55);
+      if (headlineRef.current) {
+        headlineRef.current.style.transform = `scale(${(1 + 0.16 * headT).toFixed(4)})`;
+      }
+      if (contentRef.current) {
+        contentRef.current.style.opacity = String(1 - headT);
+        contentRef.current.style.visibility = headT >= 1 ? 'hidden' : 'visible';
+      }
+      const lineT = clamp01(p / 0.24);
+      if (visRef.current) visRef.current.style.opacity = String(1 - lineT);
+      if (subRef.current) subRef.current.style.opacity = String(1 - lineT);
+      if (cueRef.current) {
+        const cueT = clamp01(p / 0.12);
+        cueRef.current.style.opacity = String(1 - cueT);
+        cueRef.current.style.pointerEvents = cueT >= 1 ? 'none' : 'auto';
+      }
+
+      // two soft headlight beams sweep in from the bottom
+      const beamT = smooth((p - 0.1) / 0.45);
+      const beamOpacity = String(beamT);
+      const beamY = `${((1 - beamT) * 26).toFixed(2)}%`;
+      if (beamLeftRef.current) {
+        beamLeftRef.current.style.opacity = beamOpacity;
+        beamLeftRef.current.style.transform = `translate3d(0, ${beamY}, 0) rotate(${(-24 + 12 * beamT).toFixed(2)}deg) scaleY(${(0.7 + 0.3 * beamT).toFixed(3)})`;
+        beamLeftRef.current.style.willChange = beamT > 0 && beamT < 1 ? 'transform, opacity' : 'auto';
+      }
+      if (beamRightRef.current) {
+        beamRightRef.current.style.opacity = beamOpacity;
+        beamRightRef.current.style.transform = `translate3d(0, ${beamY}, 0) rotate(${(24 - 12 * beamT).toFixed(2)}deg) scaleY(${(0.7 + 0.3 * beamT).toFixed(3)})`;
+        beamRightRef.current.style.willChange = beamT > 0 && beamT < 1 ? 'transform, opacity' : 'auto';
+      }
+
+      // the fog parts in the middle, revealing the dark night behind it
+      const partT = smooth((p - 0.3) / 0.65);
+      if (fogPartRef.current) fogPartRef.current.style.setProperty('--part', partT.toFixed(3));
+    };
+
+    const st = ScrollTrigger.create({
+      trigger: section,
+      start: 'top top',
+      end: 'bottom bottom',
+      onUpdate: (self) => applyExit(self.progress),
+      onRefresh: (self) => applyExit(self.progress),
+    });
+    applyExit(st.progress);
+    return () => {
+      st.kill();
+    };
   }, [reduced]);
+
+  const chars = Array.from(HEADLINE);
 
   return (
     <section
       ref={sectionRef}
       aria-label="Opening"
-      className="grid-frost relative min-h-[100svh] overflow-hidden bg-frost text-night"
+      className="relative bg-night text-ice"
+      style={{ height: reduced ? '100svh' : isMobile ? '170svh' : '200svh' }}
     >
-      {/* light fog and a few slow snowflakes */}
-      <FogCanvas tone="light" density={0.6} snow />
+      <div className="sticky top-0 h-[100svh] overflow-hidden">
+        {/* night-to-dawn gradient: --night at the bottom, deep blue above, a faint --sky glow near the top */}
+        <div className="opening-sky absolute inset-0" aria-hidden="true" />
+        <div className="grid-night absolute inset-0 opacity-60" aria-hidden="true" />
 
-      <div
-        ref={contentRef}
-        className="relative z-10 mx-auto flex min-h-[100svh] max-w-4xl flex-col items-center justify-center px-5 pb-24 pt-28 text-center"
-      >
-        <span className="blink-square mb-8" aria-hidden="true" />
-
-        <div className="card-frost rounded-[28px] px-7 py-10 sm:px-14 sm:py-12">
-          <div className="mono-label text-[10px] text-slate">Delhi-NCR · winter morning</div>
-          <h1 className="display mt-4 text-[clamp(2.15rem,6.2vw,4.35rem)] text-night">
-            6:00 AM. Visibility 50 m.
+        {/* headline, visibility counter and sub-line sit under the fog */}
+        <div
+          ref={contentRef}
+          className="relative z-10 mx-auto flex h-full max-w-5xl flex-col items-center justify-center px-5 pb-28 pt-24 text-center"
+        >
+          <h1
+            ref={headlineRef}
+            aria-label={HEADLINE}
+            className="display select-none text-ice"
+            style={{ fontSize: 'clamp(5rem, 18vw, 16rem)', lineHeight: 0.92, letterSpacing: '-0.04em' }}
+          >
+            {chars.map((c, i) => (
+              <span key={i} data-char aria-hidden="true" className="inline-block whitespace-pre">
+                {c}
+              </span>
+            ))}
           </h1>
-          <p className="mx-auto mt-5 max-w-md text-[1.02rem] leading-relaxed text-slate sm:text-[1.15rem]">
+
+          <div
+            ref={visRef}
+            className="mt-7 flex items-baseline gap-3 font-mono text-[0.72rem] uppercase tracking-[0.24em] text-mist sm:mt-9 sm:text-[0.82rem]"
+          >
+            <span>Visibility</span>
+            <span ref={counterRef} className="mono-num text-[1.05em] font-medium normal-case tracking-[0.08em] text-ice tabular-nums">
+              {VISIBILITY_END} m
+            </span>
+          </div>
+
+          <p ref={subRef} className="mt-4 max-w-md text-[0.95rem] leading-relaxed text-mist sm:text-[1.05rem]">
             Someone ordered milk for their morning chai.
           </p>
         </div>
 
-        <div className="mt-10 flex flex-col items-center gap-2.5">
-          <span className="mono-label text-[10px] text-slate">Scroll to begin</span>
-          <svg width="14" height="18" viewBox="0 0 14 18" fill="none" className="scroll-arrow text-night" aria-hidden="true">
-            <path d="M7 1v15M1.5 10.5 7 16l5.5-5.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+        {/* fog layer: parting mask (outer) + headlight-cursor mask (inner) */}
+        <div ref={fogPartRef} className="opening-fog-part pointer-events-none absolute inset-0 z-20" aria-hidden="true">
+          <div ref={fogCursorRef} className="opening-fog-cursor absolute inset-0">
+            <div ref={fogRef} className="absolute inset-0">
+              <div className="opening-fog-haze absolute inset-0" />
+              <FogCanvas tone="dark" density={1} />
+            </div>
+          </div>
+        </div>
+
+        {/* two soft headlight beams sweeping in from the bottom on exit */}
+        <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden" aria-hidden="true">
+          <div ref={beamLeftRef} className="opening-beam left-[16%] sm:left-[26%]" />
+          <div ref={beamRightRef} className="opening-beam left-[52%] sm:left-[46%]" />
+        </div>
+
+        {/* big round scroll cue */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex justify-center sm:bottom-9">
+          <button
+            ref={cueRef}
+            type="button"
+            onClick={() => scrollToTarget('#ride', { duration: 1.6 })}
+            aria-label="Scroll to ride"
+            className="opening-cue pointer-events-auto relative flex h-[88px] w-[88px] items-center justify-center rounded-full border border-ice/25 bg-night/45 text-ice transition-colors duration-300 hover:border-ice/55 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky sm:h-[120px] sm:w-[120px]"
+          >
+            <svg ref={ringRef} viewBox="0 0 120 120" className="absolute inset-0 h-full w-full" aria-hidden="true">
+              <defs>
+                <path id="opening-cue-circle" d="M 60,60 m -44,0 a 44,44 0 1,1 88,0 a 44,44 0 1,1 -88,0" />
+              </defs>
+              <text className="opening-cue-text">
+                <textPath href="#opening-cue-circle" startOffset="0" textLength="276" lengthAdjust="spacing">
+                  SCROLL TO RIDE · SCROLL TO RIDE ·
+                </textPath>
+              </text>
+            </svg>
+            <svg ref={arrowRef} width="16" height="20" viewBox="0 0 14 18" fill="none" aria-hidden="true" className="relative">
+              <path d="M7 1v15M1.5 10.5 7 16l5.5-5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
         </div>
       </div>
     </section>

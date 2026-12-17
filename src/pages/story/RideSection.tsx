@@ -60,10 +60,38 @@ export default function RideSection() {
   const stepRef = useRef(0);
   const labelsRef = useRef<{ fastest: HTMLDivElement | null; dhundh: HTMLDivElement | null }>({ fastest: null, dhundh: null });
   const liveFogRef = useRef({ thin: 0, density: 1, snow: true });
+  const stickyRef = useRef<HTMLDivElement>(null);
+  const camRef = useRef<{ center: LngLat; zoom: number; latShift: number } | null>(null);
+  const camRafRef = useRef(0);
+  const lastDrawRef = useRef({ fastest: -1, fastestGap: -1, dhundh: -1, dhundhGap: -1, stops: -1 });
 
   const [plan, setPlan] = useState<RoutePlan | null>(null);
   planRef.current = plan;
   const [step, setStep] = useState(0);
+  const [mapInView, setMapInView] = useState(false);
+
+  // Only keep a live map while the ride section is near the screen; the map
+  // is destroyed when it leaves and rebuilt if the visitor scrolls back.
+  // The generous rootMargin gives it a head start so it is ready on arrival.
+  useEffect(() => {
+    const el = stickyRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => setMapInView(entries[0]?.isIntersecting ?? false),
+      { rootMargin: '100% 0px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!mapInView) {
+      mapRef.current = null;
+      mapReadyRef.current = false;
+    }
+  }, [mapInView]);
+
+  useEffect(() => () => cancelAnimationFrame(camRafRef.current), []);
 
   // ---- data ---------------------------------------------------------------
   useEffect(() => {
@@ -100,12 +128,26 @@ export default function RideSection() {
       const stopsLight = reduced ? (p >= 0.6 ? 1 : 0) : smooth((p - 0.62) / 0.14);
 
       const src = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource | undefined;
-      src(IDS.fastest)?.setData(lineFC(fastestDraw > 0.004 ? sliceLineFraction(active.fastest.geometry, fastestDraw) : []) as never);
-      src(IDS.fastestGap)?.setData(lineFC(fastestGapDraw > 0.004 ? sliceLineFraction(active.fastest.gapSegment, fastestGapDraw) : []) as never);
-      src(IDS.dhundh)?.setData(lineFC(dhundhDraw > 0.004 ? sliceLineFraction(active.dhundh.geometry, dhundhDraw) : []) as never);
-      src(IDS.dhundhGap)?.setData(lineFC(dhundhGapDraw > 0.004 ? sliceLineFraction(active.dhundh.gapSegment, dhundhGapDraw) : []) as never);
+      const last = lastDrawRef.current;
+      const changed = (key: keyof typeof last, value: number) => {
+        if (Math.abs(last[key] - value) < 0.002) return false;
+        last[key] = value;
+        return true;
+      };
+      if (changed('fastest', fastestDraw)) {
+        src(IDS.fastest)?.setData(lineFC(fastestDraw > 0.004 ? sliceLineFraction(active.fastest.geometry, fastestDraw) : []) as never);
+      }
+      if (changed('fastestGap', fastestGapDraw)) {
+        src(IDS.fastestGap)?.setData(lineFC(fastestGapDraw > 0.004 ? sliceLineFraction(active.fastest.gapSegment, fastestGapDraw) : []) as never);
+      }
+      if (changed('dhundh', dhundhDraw)) {
+        src(IDS.dhundh)?.setData(lineFC(dhundhDraw > 0.004 ? sliceLineFraction(active.dhundh.geometry, dhundhDraw) : []) as never);
+      }
+      if (changed('dhundhGap', dhundhGapDraw)) {
+        src(IDS.dhundhGap)?.setData(lineFC(dhundhGapDraw > 0.004 ? sliceLineFraction(active.dhundh.gapSegment, dhundhGapDraw) : []) as never);
+      }
 
-      if (map.getLayer('stops-dot')) {
+      if (map.getLayer('stops-dot') && changed('stops', stopsLight)) {
         map.setPaintProperty('stops-dot', 'circle-opacity', stopsLight);
         map.setPaintProperty('stops-dot', 'circle-stroke-opacity', stopsLight);
         map.setPaintProperty('stops-glow', 'circle-opacity', 0.34 * stopsLight);
@@ -154,8 +196,22 @@ export default function RideSection() {
         zoom = 12.6 - 0.5 * t;
       }
 
-      const latShift = isMobile ? -0.0075 : 0.0005;
-      map.jumpTo({ center: [center[0], center[1] + latShift], zoom: zoom - (isMobile ? 0.35 : 0), pitch: 55, bearing: -18 });
+      // apply the camera at most once per animation frame
+      camRef.current = { center, zoom: zoom - (isMobile ? 0.35 : 0), latShift: isMobile ? -0.0075 : 0.0005 };
+      if (!camRafRef.current) {
+        camRafRef.current = requestAnimationFrame(() => {
+          camRafRef.current = 0;
+          const cam = camRef.current;
+          const m = mapRef.current;
+          if (!cam || !m || !mapReadyRef.current) return;
+          m.jumpTo({
+            center: [cam.center[0], cam.center[1] + cam.latShift],
+            zoom: cam.zoom,
+            pitch: 55,
+            bearing: -18,
+          });
+        });
+      }
     },
     [reduced, isMobile],
   );
@@ -217,6 +273,7 @@ export default function RideSection() {
     (map: maplibregl.Map) => {
       mapRef.current = map;
       mapReadyRef.current = true;
+      lastDrawRef.current = { fastest: -1, fastestGap: -1, dhundh: -1, dhundhGap: -1, stops: -1 };
       const active = planRef.current;
       if (active) {
         setupMap(map, active);
@@ -290,18 +347,20 @@ export default function RideSection() {
       className="relative bg-night"
       style={{ height: isMobile ? '360vh' : '500vh' }}
     >
-      <div className="sticky top-0 h-[100svh] overflow-hidden bg-night">
-        <MapView
-          className="absolute inset-0"
-          center={[77.196, 28.648]}
-          zoom={13.8}
-          pitch={reduced ? 0 : 55}
-          bearing={reduced ? 0 : -18}
-          interactive={false}
-          sky
-          onReady={handleMapReady}
-          ariaLabel="Dark map of central Delhi tilted over the route"
-        />
+      <div ref={stickyRef} className="sticky top-0 h-[100svh] overflow-hidden bg-night">
+        {mapInView && (
+          <MapView
+            className="absolute inset-0"
+            center={[77.196, 28.648]}
+            zoom={13.8}
+            pitch={reduced ? 0 : 55}
+            bearing={reduced ? 0 : -18}
+            interactive={false}
+            sky
+            onReady={handleMapReady}
+            ariaLabel="Dark map of central Delhi tilted over the route"
+          />
+        )}
 
         {/* heavy fog that thins around mapped stops */}
         <FogCanvas

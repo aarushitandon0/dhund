@@ -1,13 +1,14 @@
 import type { GapOption, Place, RoutePlan } from '../../data/dhundh';
 import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
+import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
 
-export interface PlannerDisplay {
-  fastestGap: number;
-  dhundhGap: number;
-  extraMin: number;
-  arrivalMin: number;
-  fastestArrivalMin: number;
-}
+export type { PlannerDisplay };
+
+const fmtFastestGap = (d: PlannerDisplay) => formatGap(d.fastestGap);
+const fmtDhundhGap = (d: PlannerDisplay) => formatGap(d.dhundhGap);
+const fmtExtra = (d: PlannerDisplay) => `+${formatMinutes(d.extraMin)}`;
+const fmtArrival = (d: PlannerDisplay) => formatClock(d.arrivalMin);
+const fmtFastestArrival = (d: PlannerDisplay) => `fastest ${formatClock(d.fastestArrivalMin)}`;
 
 interface PlannerPanelProps {
   places: { pickup: Place; drop: Place };
@@ -17,7 +18,7 @@ interface PlannerPanelProps {
   fogOn: boolean;
   onFogOn: (on: boolean) => void;
   plan: RoutePlan;
-  display: PlannerDisplay;
+  display: DisplayStore;
 }
 
 function PlaceField({ label, name, coord, tone }: { label: string; name: string; coord: [number, number]; tone: 'pickup' | 'drop' }) {
@@ -61,8 +62,6 @@ export default function PlannerPanel({
 }: PlannerPanelProps) {
   const index = Math.max(0, gapOptions.findIndex((o) => o.limitM === gapLimit));
   const fill = gapOptions.length > 1 ? (index / (gapOptions.length - 1)) * 100 : 0;
-  const fastestGap = formatGap(display.fastestGap);
-  const dhundhGap = formatGap(display.dhundhGap);
 
   return (
     <div className="flex flex-col gap-5">
@@ -101,7 +100,9 @@ export default function PlannerPanel({
       <section aria-label="Gap limit">
         <div className="mb-2 flex items-baseline justify-between">
           <span className="mono-label text-[10px] text-mist/70">Minutes for metres</span>
-          <span className="mono-num text-[11px] text-sky">+{formatMinutes(display.extraMin)}</span>
+          <span className="mono-num text-[11px] text-sky">
+            <DisplayText store={display} format={fmtExtra} />
+          </span>
         </div>
         <p className="text-[1.05rem] leading-snug text-frost">
           Never more than{' '}
@@ -147,14 +148,18 @@ export default function PlannerPanel({
         <div className="mt-2 grid grid-cols-2 gap-3">
           <div>
             <div className="mono-label text-[9.5px] text-mist/70">Fastest</div>
-            <div className="mono-num mt-0.5 text-[1.7rem] font-medium leading-none text-gap">{fastestGap}</div>
+            <div className="mono-num mt-0.5 text-[1.7rem] font-medium leading-none text-gap">
+              <DisplayText store={display} format={fmtFastestGap} />
+            </div>
             <div className="mono-num mt-1.5 text-[10px] text-mist/70">
               {plan.fastest.distanceKm.toFixed(1)} km · {formatMinutes(plan.fastest.durationMin)}
             </div>
           </div>
           <div className="border-l border-white/10 pl-3">
             <div className="mono-label text-[9.5px] text-mist/70">Dhundh</div>
-            <div className="mono-num mt-0.5 text-[1.7rem] font-medium leading-none text-gap">{dhundhGap}</div>
+            <div className="mono-num mt-0.5 text-[1.7rem] font-medium leading-none text-gap">
+              <DisplayText store={display} format={fmtDhundhGap} />
+            </div>
             <div className="mono-num mt-1.5 text-[10px] text-mist/70">
               {plan.dhundh.distanceKm.toFixed(1)} km · {formatMinutes(plan.dhundh.durationMin)}
             </div>
@@ -165,15 +170,15 @@ export default function PlannerPanel({
           <div>
             <div className="mono-label text-[9.5px] text-mist/70">Extra time</div>
             <div className="mono-num mt-0.5 text-[1.25rem] font-medium leading-none text-frost">
-              +{formatMinutes(display.extraMin)}
+              <DisplayText store={display} format={fmtExtra} />
             </div>
           </div>
           <div className="border-l border-white/10 pl-3">
             <div className="mono-label text-[9.5px] text-mist/70">Arrival</div>
             <div className="mono-num mt-0.5 flex items-baseline gap-2 text-[1.25rem] font-medium leading-none text-sky">
-              {formatClock(display.arrivalMin)}
+              <DisplayText store={display} format={fmtArrival} />
               <span className="mono-num text-[10px] font-normal text-mist/70">
-                fastest {formatClock(display.fastestArrivalMin)}
+                <DisplayText store={display} format={fmtFastestArrival} />
               </span>
             </div>
           </div>

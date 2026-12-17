@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
 import type { RiderSnapshot, RoutePlan } from '../../data/dhundh';
 import { formatClock, formatGap, formatMinutes } from '../../data/dhundh';
+import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
+
+const fmtCustomerArrival = (d: PlannerDisplay) => formatClock(d.arrivalMin);
+const fmtCustomerExtra = (d: PlannerDisplay) => {
+  const extra = Math.max(0, Math.round(d.extraMin));
+  return extra === 0 ? 'No extra time' : `${extra} extra ${extra === 1 ? 'minute' : 'minutes'}`;
+};
+const fmtCustomerGap = (d: PlannerDisplay) => formatGap(d.dhundhGap);
 
 export function PhoneFrame({
   children,
@@ -86,8 +94,7 @@ export function RiderPhone({ rider }: { rider: RiderSnapshot }) {
   );
 }
 
-export function CustomerPhone({ plan, display }: { plan: RoutePlan; display: { extraMin: number; arrivalMin: number; dhundhGap: number } }) {
-  const extra = Math.max(0, Math.round(display.extraMin));
+export function CustomerPhone({ plan, display }: { plan: RoutePlan; display: DisplayStore }) {
   return (
     <PhoneFrame label="Customer view phone mock-up, example values">
       <div className="flex h-full flex-col bg-night text-frost">
@@ -103,12 +110,12 @@ export function CustomerPhone({ plan, display }: { plan: RoutePlan; display: { e
           <div className="mt-auto">
             <div className="mono-label text-[10px] text-mist/75">Arriving</div>
             <div className="mono-num mt-2 text-[4.4rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
-              {formatClock(display.arrivalMin)}
+              <DisplayText store={display} format={fmtCustomerArrival} />
             </div>
             <p className="mt-4 text-[1.02rem] leading-snug text-frost">
               Foggy morning.{' '}
               <span className="text-sky">
-                {extra === 0 ? 'No extra time' : `${extra} extra ${extra === 1 ? 'minute' : 'minutes'}`}
+                <DisplayText store={display} format={fmtCustomerExtra} />
               </span>{' '}
               for a route with more places to stop.
             </p>
@@ -117,7 +124,9 @@ export function CustomerPhone({ plan, display }: { plan: RoutePlan; display: { e
           <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-3">
             <div>
               <div className="mono-label text-[9px] text-mist/70">Longest gap</div>
-              <div className="mono-num mt-1 text-[0.95rem] text-gap">{formatGap(display.dhundhGap)}</div>
+              <div className="mono-num mt-1 text-[0.95rem] text-gap">
+                <DisplayText store={display} format={fmtCustomerGap} />
+              </div>
             </div>
             <div>
               <div className="mono-label text-[9px] text-mist/70">Distance</div>

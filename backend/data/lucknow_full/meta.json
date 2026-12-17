@@ -1,0 +1,182 @@
+{
+  "id": "lucknow",
+  "name": "Lucknow",
+  "bbox": [
+    80.82,
+    26.74,
+    81.08,
+    26.98
+  ],
+  "center": {
+    "lat": 26.86,
+    "lon": 80.95
+  },
+  "definition_label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+  "limits_m": [
+    3000,
+    2500,
+    2000,
+    1500,
+    1200,
+    1000,
+    800
+  ],
+  "presets": [
+    {
+      "name": "Hazratganj",
+      "lat": 26.8467,
+      "lon": 80.9462
+    },
+    {
+      "name": "Mahanagar",
+      "lat": 26.876,
+      "lon": 80.927
+    },
+    {
+      "name": "Gomti Nagar (near Lohia Park)",
+      "lat": 26.8567,
+      "lon": 80.985
+    },
+    {
+      "name": "Amausi",
+      "lat": 26.7766,
+      "lon": 80.8733
+    },
+    {
+      "name": "Charbagh",
+      "lat": 26.8312,
+      "lon": 80.9233
+    },
+    {
+      "name": "Alambagh",
+      "lat": 26.8056,
+      "lon": 80.9175
+    },
+    {
+      "name": "Aminabad",
+      "lat": 26.847,
+      "lon": 80.918
+    },
+    {
+      "name": "University of Lucknow",
+      "lat": 26.8675,
+      "lon": 80.942
+    },
+    {
+      "name": "Daliganj",
+      "lat": 26.875,
+      "lon": 80.938
+    },
+    {
+      "name": "Aliganj",
+      "lat": 26.89,
+      "lon": 80.945
+    }
+  ],
+  "default_trip": {
+    "pickup": "Hazratganj",
+    "drop": "Mahanagar"
+  },
+  "max_trip_m": 8000,
+  "blindspot_summary": {
+    "city": "lucknow_full",
+    "definition": "B",
+    "label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+    "total_road_length_m": 7377703.4,
+    "share_within_m": {
+      "300": 0.0956,
+      "800": 0.3356,
+      "1500": 0.5859,
+      "3000": 0.8354
+    },
+    "roads_with_no_counting_stop_within_3km": 4131,
+    "longest_roads_no_stop_within_3km": [
+      {
+        "name": "Unnamed",
+        "highway": "unclassified",
+        "length_m": 8832.9,
+        "dist_m": 9657.9,
+        "lat": 26.912677,
+        "lon": 81.074044
+      },
+      {
+        "name": "Woodland Street",
+        "highway": "tertiary",
+        "length_m": 8523.4,
+        "dist_m": 4743.8,
+        "lat": 26.940016,
+        "lon": 81.004516
+      },
+      {
+        "name": "Unnamed",
+        "highway": "tertiary",
+        "length_m": 6872.7,
+        "dist_m": 7768.0,
+        "lat": 26.963802,
+        "lon": 80.906953
+      },
+      {
+        "name": "G20 Road",
+        "highway": "tertiary",
+        "length_m": 5689.9,
+        "dist_m": 5004.0,
+        "lat": 26.834008,
+        "lon": 80.996518
+      },
+      {
+        "name": "G20 Road",
+        "highway": "tertiary",
+        "length_m": 5678.2,
+        "dist_m": 5002.4,
+        "lat": 26.824676,
+        "lon": 81.006333
+      },
+      {
+        "name": "Deva Road",
+        "highway": "secondary",
+        "length_m": 5525.9,
+        "dist_m": 4612.7,
+        "lat": 26.922651,
+        "lon": 81.062969
+      },
+      {
+        "name": "Deva Road",
+        "highway": "secondary",
+        "length_m": 5512.6,
+        "dist_m": 4612.7,
+        "lat": 26.913582,
+        "lon": 81.056933
+      },
+      {
+        "name": "Unnamed",
+        "highway": "tertiary",
+        "length_m": 5422.9,
+        "dist_m": 5021.2,
+        "lat": 26.86836,
+        "lon": 81.070921
+      },
+      {
+        "name": "Unnamed",
+        "highway": "tertiary",
+        "length_m": 5340.1,
+        "dist_m": 3675.9,
+        "lat": 26.772684,
+        "lon": 80.865921
+      },
+      {
+        "name": "Unnamed",
+        "highway": "tertiary",
+        "length_m": 4918.0,
+        "dist_m": 5652.8,
+        "lat": 26.901411,
+        "lon": 81.076439
+      }
+    ],
+    "tiles": {
+      "count": 4,
+      "total_gzip_bytes": 1533544,
+      "largest_file": "tile_r0_c0.geojson.gz",
+      "largest_gzip_bytes": 448150
+    }
+  }
+}

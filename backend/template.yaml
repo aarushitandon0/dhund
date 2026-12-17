@@ -1,0 +1,89 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Dhundh API (Lambda + HTTP API + S3 data bucket), region ap-southeast-2.
+
+Parameters:
+  ExtraOrigin:
+    Type: String
+    Default: ""
+    Description: Optional extra CORS origin (for example the Amplify domain). Leave empty to skip it.
+
+Conditions:
+  HasExtraOrigin: !Not [!Equals [!Ref ExtraOrigin, ""]]
+
+Resources:
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "dhundh-data-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Suspended
+
+  DhundhApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: !If
+          - HasExtraOrigin
+          - - http://localhost:5173
+            - http://127.0.0.1:5173
+            - !Ref ExtraOrigin
+          - - http://localhost:5173
+            - http://127.0.0.1:5173
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - content-type
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 10
+
+  DhundhLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/dhundh-api
+      RetentionInDays: 14
+
+  DhundhFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: DhundhLogGroup
+    Properties:
+      FunctionName: dhundh-api
+      CodeUri: .build/lambda/
+      Handler: app.handler
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      MemorySize: 2048
+      Timeout: 29
+      Environment:
+        Variables:
+          DATA_BUCKET: !Ref DataBucket
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DataBucket
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DhundhApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the HTTP API
+    Value: !Sub "https://${DhundhApi}.execute-api.${AWS::Region}.amazonaws.com"
+  DataBucket:
+    Description: S3 bucket holding the city data
+    Value: !Ref DataBucket
+  FunctionName:
+    Description: Lambda function name
+    Value: !Ref DhundhFunction

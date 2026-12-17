@@ -11,3 +11,5 @@ ref/
 __pycache__/
 .pytest_cache/
 cache/
+.aws-sam/
+.build/

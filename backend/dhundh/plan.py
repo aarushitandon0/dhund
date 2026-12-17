@@ -1,0 +1,420 @@
+"""One-call trip planner: everything an API request needs, without AWS. Standard library only.
+
+`plan(graph, meta, reset_set, pickup, drop)` snaps the two points, runs the fastest
+route and the gap-limited routes (large limit to small, stopping early at the first
+infeasible limit), and returns a JSON-ready dict.
+
+Every route's longest gap is measured with the router's own node-based gap: walk the
+node path, add the edge lengths, reset the running gap to 0 at every reset node (the
+start node counts as a reset, because the pickup is a place to start from). This is
+the same measure the gap-limited search enforces, so a Dhundh route never shows a
+gap above its limit. It is not mixed with the 10 m sampled scorer in score.py.
+
+`meta` is the city's meta.json dict plus a "stops" key: the counting stops for the
+chosen definition, each a dict with lat, lon, name, kind ("hospital", "fuel" or
+"pharmacy") and hours_confirmed (bool).
+"""
+
+from __future__ import annotations
+
+import math
+
+from .graph import haversine_m
+from .router import LIMITS, fastest, gap_limited
+from .score import StopIndex, sample_polyline
+
+CORRIDOR_KM = 2.0  # the router doubles it to 4 km, then drops it, when needed
+SNAP_M = 300.0
+STOPS_ALONG_M = 100.0
+STOPS_UNION_M = 150.0
+SIMPLIFY_M = 5.0
+SAMPLE_STEP_M = 10.0
+DEFAULT_MAX_TRIP_M = 8000.0
+
+
+class PlanError(Exception):
+    """Base error for plan(). Subclasses carry an API error code and HTTP status."""
+
+    code = "internal"
+    http_status = 500
+
+    def __init__(self, message):
+        super().__init__(message)
+        self.message = message
+
+
+class InvalidInputError(PlanError):
+    code = "invalid_request"
+    http_status = 400
+
+
+class OutsideAreaError(PlanError):
+    code = "outside_area"
+    http_status = 422
+
+
+class NoRoadNearbyError(PlanError):
+    code = "no_road_nearby"
+    http_status = 422
+
+
+class TooFarError(PlanError):
+    code = "too_far"
+    http_status = 422
+
+
+class NoRouteError(PlanError):
+    code = "no_route"
+    http_status = 422
+
+
+def _parse_point(value, name):
+    """Return (lat, lon) from {"lat": .., "lon": ..} or [lat, lon]. Raises InvalidInputError."""
+    if isinstance(value, dict):
+        if "lat" not in value or "lon" not in value:
+            raise InvalidInputError(f"{name} must have lat and lon")
+        lat, lon = value["lat"], value["lon"]
+    elif isinstance(value, (list, tuple)) and len(value) == 2:
+        lat, lon = value[0], value[1]
+    else:
+        raise InvalidInputError(f"{name} must be {{\"lat\": .., \"lon\": ..}} or [lat, lon]")
+    for label, x in (("lat", lat), ("lon", lon)):
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            raise InvalidInputError(f"{name}.{label} must be a number")
+        if not math.isfinite(x):
+            raise InvalidInputError(f"{name}.{label} must be a finite number")
+    if not -90.0 <= lat <= 90.0:
+        raise InvalidInputError(f"{name}.lat is out of range (-90 to 90)")
+    if not -180.0 <= lon <= 180.0:
+        raise InvalidInputError(f"{name}.lon is out of range (-180 to 180)")
+    return float(lat), float(lon)
+
+
+def _snap(graph, lat, lon, name, bbox):
+    if bbox is not None:
+        left, bottom, right, top = bbox
+        if not (left <= lon <= right and bottom <= lat <= top):
+            raise OutsideAreaError(f"{name} is outside the map area")
+    try:
+        return graph.nearest_node(lat, lon, max_m=SNAP_M)
+    except ValueError as exc:
+        raise NoRoadNearbyError(f"{name}: no mapped road within {SNAP_M:.0f} m") from exc
+
+
+def _reset_mask(graph, reset_set):
+    """Boolean list: True for reset nodes. Accepts a set/list of node ids or a bool list."""
+    n = len(graph.nodes)
+    if isinstance(reset_set, (list, tuple)) and len(reset_set) == n and (
+        n == 0 or isinstance(reset_set[0], bool)
+    ):
+        return list(reset_set)
+    mask = [False] * n
+    for v in reset_set:
+        mask[int(v)] = True
+    return mask
+
+
+def _edge_len(graph, u, v):
+    best = None
+    for e in graph.adj[u]:
+        if e[0] == v and (best is None or e[1] < best):
+            best = e[1]
+    if best is None:
+        raise ValueError(f"no edge {u} -> {v} on the path")
+    return float(best)
+
+
+def node_gap(path, graph, reset):
+    """Longest stretch of a node path without a reset node (start counts as reset).
+
+    Returns {longest_gap_m, start_m, end_m, start_index, end_index, length_m}.
+    """
+    total = 0.0
+    gap = 0.0
+    best = 0.0
+    best_start_m = 0.0
+    best_end_m = 0.0
+    best_start_i = 0
+    best_end_i = 0
+    seg_start_i = 0
+    for i in range(len(path) - 1):
+        u, v = path[i], path[i + 1]
+        length = _edge_len(graph, u, v)
+        total += length
+        gap += length
+        if gap > best:
+            best = gap
+            best_start_m = total - gap
+            best_end_m = total
+            best_start_i = seg_start_i
+            best_end_i = i + 1
+        if reset[v]:
+            gap = 0.0
+            seg_start_i = i + 1
+    return {
+        "longest_gap_m": best,
+        "start_m": best_start_m,
+        "end_m": best_end_m,
+        "start_index": best_start_i,
+        "end_index": best_end_i,
+        "length_m": total,
+    }
+
+
+def _simplify(coords, tol_m=SIMPLIFY_M):
+    """Douglas-Peucker on [[lon, lat], ...] using a local flat projection in metres."""
+    if len(coords) <= 2:
+        return [list(c) for c in coords]
+    lat0 = math.radians(coords[0][1])
+    kx = 111320.0 * math.cos(lat0)
+    ky = 110540.0
+    lon0, lat_e0 = coords[0][0], coords[0][1]
+    xs = [(c[0] - lon0) * kx for c in coords]
+    ys = [(c[1] - lat_e0) * ky for c in coords]
+    n = len(coords)
+    keep = [False] * n
+    keep[0] = keep[-1] = True
+    stack = [(0, n - 1)]
+    tol2 = tol_m * tol_m
+    while stack:
+        a, b = stack.pop()
+        if b <= a + 1:
+            continue
+        ax, ay, bx, by = xs[a], ys[a], xs[b], ys[b]
+        dx, dy = bx - ax, by - ay
+        seg2 = dx * dx + dy * dy
+        far = -1.0
+        far_i = -1
+        for i in range(a + 1, b):
+            if seg2 <= 0:
+                d2 = (xs[i] - ax) ** 2 + (ys[i] - ay) ** 2
+            else:
+                t = ((xs[i] - ax) * dx + (ys[i] - ay) * dy) / seg2
+                t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+                px = ax + t * dx
+                py = ay + t * dy
+                d2 = (xs[i] - px) ** 2 + (ys[i] - py) ** 2
+            if d2 > far:
+                far = d2
+                far_i = i
+        if far > tol2 and far_i > 0:
+            keep[far_i] = True
+            stack.append((a, far_i))
+            stack.append((far_i, b))
+    out = []
+    for i, c in enumerate(coords):
+        if keep[i]:
+            pt = [round(float(c[0]), 5), round(float(c[1]), 5)]
+            if not out or out[-1] != pt:
+                out.append(pt)
+    if not out:
+        out = [[round(float(coords[0][0]), 5), round(float(coords[0][1]), 5)]]
+    return out
+
+
+def _node_polyline_latlon(path, graph):
+    nodes = graph.nodes
+    return [[nodes[v][0], nodes[v][1]] for v in path]
+
+
+def _geometry(path, graph):
+    lonlat = [[nodes_pt[1], nodes_pt[0]] for nodes_pt in _node_polyline_latlon(path, graph)]
+    return _simplify(lonlat)
+
+
+def _gap_segment(path, gap, graph):
+    seg_path = path[gap["start_index"]: gap["end_index"] + 1]
+    if not seg_path:
+        seg_path = [path[min(gap["start_index"], len(path) - 1)]]
+    nodes = graph.nodes
+    lonlat = [[nodes[v][1], nodes[v][0]] for v in seg_path]
+    return {
+        "start_m": int(round(gap["start_m"])),
+        "end_m": int(round(gap["end_m"])),
+        "geometry": _simplify(lonlat),
+    }
+
+
+def _route_stops_along(latlon, stops_index, stops_meta, radius):
+    """Counting stops within radius of the route, first time seen along it, in order."""
+    if stops_index is None:
+        return []
+    seen = set()
+    out = []
+    for lat, lon, dist in sample_polyline(latlon, step=SAMPLE_STEP_M):
+        for sid in stops_index.near_ids(lat, lon, radius):
+            if sid in seen:
+                continue
+            seen.add(sid)
+            s = stops_meta[sid]
+            out.append(
+                {
+                    "at_m": int(round(dist)),
+                    "name": s["name"],
+                    "kind": s["kind"],
+                    "hours_confirmed": bool(s["hours_confirmed"]),
+                }
+            )
+    return out
+
+
+def _stops_near(latlon, stops_index, radius):
+    if stops_index is None:
+        return set()
+    ids = set()
+    for lat, lon, _dist in sample_polyline(latlon, step=SAMPLE_STEP_M):
+        ids.update(stops_index.near_ids(lat, lon, radius))
+    return ids
+
+
+def _corridor_out(c):
+    if c is None:
+        return None
+    return int(c) if float(c).is_integer() else c
+
+
+def plan(graph, meta, reset_set, pickup, drop, limits=LIMITS, max_trip_m=DEFAULT_MAX_TRIP_M):
+    """Plan a trip. Returns a JSON-ready dict; raises a PlanError subclass on bad input."""
+    limits = list(limits)
+    pickup_pt = _parse_point(pickup, "pickup")
+    drop_pt = _parse_point(drop, "drop")
+
+    bbox = graph.bbox
+    if bbox is None and meta.get("bbox") is not None:
+        bbox = tuple(meta["bbox"])
+    s = _snap(graph, pickup_pt[0], pickup_pt[1], "pickup", bbox)
+    t = _snap(graph, drop_pt[0], drop_pt[1], "drop", bbox)
+
+    straight = haversine_m(pickup_pt[0], pickup_pt[1], drop_pt[0], drop_pt[1])
+    if straight > max_trip_m:
+        raise TooFarError(
+            f"pickup and drop are {straight:.0f} m apart in a straight line; "
+            f"trips longer than {max_trip_m:.0f} m are not supported"
+        )
+
+    reset = _reset_mask(graph, reset_set)
+    stops_meta = meta.get("stops") or []
+    stops_index = StopIndex(stops_meta) if stops_meta else None
+
+    old_reset = graph.reset
+    graph.reset = reset
+    try:
+        fast = fastest(s, t, graph, corridor_km=CORRIDOR_KM)
+        if fast is None:
+            raise NoRouteError("no road route connects pickup and drop")
+
+        fast_gap = node_gap(fast["path"], graph, reset)
+        fast_minutes = round(fast["time_s"] / 60.0, 1)
+
+        def route_fields(path, time_s, length_m, gap, corridor):
+            latlon = _node_polyline_latlon(path, graph)
+            return {
+                "minutes": round(time_s / 60.0, 1),
+                "distance_m": int(round(length_m)),
+                "longest_gap_m": int(round(gap["longest_gap_m"])),
+                "geometry": _geometry(path, graph),
+                "gap_segment": _gap_segment(path, gap, graph),
+                "stops_along": _route_stops_along(latlon, stops_index, stops_meta, STOPS_ALONG_M),
+                "_corridor": corridor,
+                "_latlon": latlon,
+            }
+
+        fast_fields = route_fields(
+            fast["path"], fast["time_s"], fast["length_m"], fast_gap, fast.get("corridor_used_km")
+        )
+        fastest_out = {
+            "minutes": fast_fields["minutes"],
+            "distance_m": fast_fields["distance_m"],
+            "longest_gap_m": fast_fields["longest_gap_m"],
+            "geometry": fast_fields["geometry"],
+            "gap_segment": fast_fields["gap_segment"],
+            "stops_along": fast_fields["stops_along"],
+        }
+
+        options = []
+        prev_gap = fast_gap
+        prev_fields = fast_fields
+        routes_for_stops = [fast_fields["_latlon"]]
+        dead = False
+
+        for L in limits:
+            if dead:
+                options.append(_infeasible_option(L))
+                continue
+            if prev_gap["longest_gap_m"] <= L:
+                fields = prev_fields
+            else:
+                res = gap_limited(s, t, L, graph, corridor_km=CORRIDOR_KM)
+                if res is None:
+                    # A stricter limit cannot be feasible when this one is not.
+                    dead = True
+                    options.append(_infeasible_option(L))
+                    continue
+                gap = node_gap(res["path"], graph, reset)
+                fields = route_fields(
+                    res["path"], res["time_s"], res["length_m"], gap, res.get("corridor_used_km")
+                )
+                prev_gap = gap
+                prev_fields = fields
+                routes_for_stops.append(fields["_latlon"])
+            minutes = fields["minutes"]
+            options.append(
+                {
+                    "limit_m": L,
+                    "feasible": True,
+                    "minutes": minutes,
+                    "extra_minutes": round(minutes - fast_minutes, 1),
+                    "distance_m": fields["distance_m"],
+                    "longest_gap_m": fields["longest_gap_m"],
+                    "geometry": fields["geometry"],
+                    "gap_segment": fields["gap_segment"],
+                    "stops_along": fields["stops_along"],
+                    "corridor_used_km": _corridor_out(fields["_corridor"]),
+                }
+            )
+
+        union_ids = set()
+        for latlon in routes_for_stops:
+            union_ids |= _stops_near(latlon, stops_index, STOPS_UNION_M)
+        stops_out = []
+        for sid in union_ids:
+            st = stops_meta[sid]
+            stops_out.append(
+                {
+                    "lat": round(float(st["lat"]), 5),
+                    "lon": round(float(st["lon"]), 5),
+                    "kind": st["kind"],
+                    "name": st["name"],
+                    "hours_confirmed": bool(st["hours_confirmed"]),
+                }
+            )
+        stops_out.sort(key=lambda x: (x["name"] or "", x["kind"], x["lat"], x["lon"]))
+    finally:
+        graph.reset = old_reset
+
+    return {
+        "city": meta.get("id"),
+        "definition": meta.get("definition"),
+        "definition_label": meta.get("definition_label"),
+        "straight_line_m": int(round(straight)),
+        "limits_m": limits,
+        "fastest": fastest_out,
+        "options": options,
+        "stops": stops_out,
+        "corridor_km_used": _corridor_out(fast_fields["_corridor"]),
+    }
+
+
+def _infeasible_option(L):
+    return {
+        "limit_m": L,
+        "feasible": False,
+        "minutes": None,
+        "extra_minutes": None,
+        "distance_m": None,
+        "longest_gap_m": None,
+        "geometry": None,
+        "gap_segment": None,
+        "stops_along": None,
+        "corridor_used_km": None,
+    }

@@ -1,0 +1,145 @@
+# Dhundh API
+
+Base URL: `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
+HTTP API (payload format 2.0). Responses are JSON with `Content-Type: application/json`.
+CORS headers are added by API Gateway (origins `http://localhost:5173`, `http://127.0.0.1:5173`,
+plus the optional `ExtraOrigin` stack parameter; methods `GET, POST, OPTIONS`; header `content-type`).
+The default stage is throttled to 5 requests per second, burst 10. No API key is needed.
+
+## Definitions
+
+- **Definition B** (default): `mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)`.
+  A hospital, fuel station or pharmacy mapped in OpenStreetMap counts as a place to stop.
+- **Definition A**: strict — a hospital, or a fuel station/pharmacy whose `opening_hours` is exactly `24/7`.
+- Gap limits, in metres, tried from large to small: `[3000, 2500, 2000, 1500, 1200, 1000, 800]`.
+- **Trips longer than 8,000 m straight line are rejected** with `too_far`.
+- Every route's longest gap is measured with the router's node-based gap: the length of the
+  longest stretch of the route between two mapped places to stop (the pickup counts as a place
+  to start from). A Dhundh route never shows a gap above its limit.
+- Route geometry is a list of `[lon, lat]` pairs, simplified to about 5 m, rounded to 5 decimals.
+
+## `GET /health`
+
+```json
+{ "ok": true, "region": "ap-southeast-2", "cities_loaded": ["delhi"], "computed_ms": 0, "cold_start": false }
+```
+
+`cities_loaded` lists the cities whose graph is loaded in this Lambda execution environment
+(Delhi is loaded at module level; Lucknow loads lazily on its first request).
+
+## `GET /cities`
+
+```json
+{
+  "cities": [
+    {
+      "id": "delhi",
+      "name": "Delhi",
+      "bbox": [76.84, 28.4, 77.35, 28.88],
+      "center": { "lat": 28.64, "lon": 77.095 },
+      "definition_label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+      "limits_m": [3000, 2500, 2000, 1500, 1200, 1000, 800],
+      "presets": [ { "name": "Karol Bagh", "lat": 28.6514, "lon": 77.1907 } ],
+      "default_trip": { "pickup": "Karol Bagh", "drop": "Connaught Place" },
+      "max_trip_m": 8000,
+      "blindspot_summary": { "...": "the city's blindspot_summary.json" }
+    }
+  ],
+  "computed_ms": 72,
+  "cold_start": false
+}
+```
+
+- `bbox` is `[min_lon, min_lat, max_lon, max_lat]`.
+- `presets` are 10 named places per city, each checked to snap to a mapped road within 300 m.
+- `default_trip` names two presets: `pickup` and `drop`.
+- `blindspot_summary` is copied from `backend/data/<city>/blindspot_summary.json`.
+
+## `POST /plan`
+
+Request body (at most 4 KB):
+
+```json
+{
+  "city": "lucknow",
+  "pickup": { "lat": 26.8467, "lon": 80.9462 },
+  "drop": { "lat": 26.876, "lon": 80.927 },
+  "definition": "B"
+}
+```
+
+- `city`: `"delhi"` or `"lucknow"`.
+- `pickup` / `drop`: `{"lat": .., "lon": ..}` (a `[lat, lon]` pair is also accepted).
+- `definition`: optional, `"A"` or `"B"`, default `"B"`.
+- Each point must be inside the city's bounding box and within 300 m of a mapped road.
+- Straight-line pickup-to-drop distance must be at most 8,000 m.
+
+Response 200:
+
+```json
+{
+  "city": "lucknow",
+  "definition": "B",
+  "definition_label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+  "straight_line_m": 3774,
+  "limits_m": [3000, 2500, 2000, 1500, 1200, 1000, 800],
+  "fastest": { "minutes": 8.4, "distance_m": 4439, "longest_gap_m": 2800,
+               "geometry": [[lon, lat], ...],
+               "gap_segment": { "start_m": 0, "end_m": 2800, "geometry": [[lon, lat], ...] },
+               "stops_along": [ { "at_m": 930, "name": "...", "kind": "hospital", "hours_confirmed": true } ] },
+  "options": [
+    { "limit_m": 3000, "feasible": true, "minutes": 8.4, "extra_minutes": 0.0, "distance_m": 4439,
+      "longest_gap_m": 2800, "geometry": [...], "gap_segment": {...}, "stops_along": [...],
+      "corridor_used_km": 2 },
+    { "limit_m": 800, "feasible": false, "minutes": null, "extra_minutes": null, "distance_m": null,
+      "longest_gap_m": null, "geometry": null, "gap_segment": null, "stops_along": null,
+      "corridor_used_km": null }
+  ],
+  "stops": [ { "lat": .., "lon": .., "kind": "fuel", "name": "...", "hours_confirmed": false } ],
+  "corridor_km_used": 2,
+  "computed_ms": 640,
+  "cold_start": false
+}
+```
+
+Fields:
+
+- `straight_line_m`: straight-line distance from pickup to drop.
+- `limits_m`: the gap limits in the order of `options` (large to small).
+- `fastest`: the quickest route (no gap limit). `minutes` rounded to 0.1; `distance_m`,
+  `longest_gap_m`, `start_m`, `end_m`, `at_m` rounded to the nearest metre.
+- `options`: one entry per limit in `limits_m`, in the same order. `extra_minutes` is
+  `minutes - fastest.minutes` rounded to 0.1. Once a limit has no feasible route, that limit
+  and every smaller one are `feasible: false` with every other field `null`.
+- `geometry`: `[[lon, lat], ...]`, simplified to about 5 m, 5 decimals.
+- `gap_segment`: the longest-gap stretch of the route as a polyline, with its start and end
+  distance along the route in metres.
+- `stops_along`: counting stops within 100 m of the route, in order along it, with distance
+  along the route (`at_m`), `name`, `kind` (`hospital`, `fuel` or `pharmacy`) and
+  `hours_confirmed` (true only for hospitals and stops tagged `24/7`).
+- `stops`: the union of counting stops within 150 m of any returned route.
+- `corridor_km_used`: the straight-line corridor around pickup-drop that the fastest route
+  used: `2` (2 km), `4` (the router doubled it) or `null` (no corridor). Each feasible option
+  also carries its own `corridor_used_km` (the corridor the route it returned actually used;
+  when it reuses an earlier route it reports that route's corridor).
+- `computed_ms`: time spent planning the request in milliseconds (not data loading).
+- `cold_start`: `true` on the first request for that city handled by this Lambda execution
+  environment (includes loading the city data into `/tmp/<city>/`).
+
+## Errors
+
+Every error is JSON: `{"error": "<code>", "message": "<plain words>"}`.
+
+| HTTP | `error` | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | Body is missing, not JSON, over 4 KB, missing/invalid `city`, `pickup`, `drop` or `definition`, or coordinates out of range. |
+| 404 | `unknown_city` | `city` is not `delhi` or `lucknow`. |
+| 404 | `not_found` | No route on that path. |
+| 405 | `method_not_allowed` | Wrong HTTP method for a known path. |
+| 422 | `outside_area` | A point is outside the city's bounding box. |
+| 422 | `no_road_nearby` | No mapped road within 300 m of a point. |
+| 422 | `too_far` | Pickup and drop are more than 8,000 m apart in a straight line. |
+| 422 | `no_route` | No road route connects the snapped points (not seen on either city graph). |
+| 500 | `internal` | Unexpected server error. |
+
+Errors are logged with the error code and request id; the request coordinates are not logged.

@@ -1,0 +1,244 @@
+import type * as maplibregl from 'maplibre-gl';
+import type { FeatureCollection, LineString, Point } from 'geojson';
+import type { LngLat, Stop, BlindRoad } from '../data/dhundh';
+
+export const COLORS = {
+  night: '#0B1220',
+  deep: '#14213A',
+  frost: '#F3F7FB',
+  mist: '#C9D6E3',
+  sky: '#7CC4F0',
+  ice: '#D8EEFB',
+  slate: '#5B6B80',
+  ember: '#FFB547',
+  gap: '#E86A6A',
+};
+
+export function lineFC(coords: LngLat[]): FeatureCollection<LineString> {
+  return {
+    type: 'FeatureCollection',
+    features: coords.length > 1 ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } }] : [],
+  };
+}
+
+export function stopsFC(stops: Stop[]): FeatureCollection<Point> {
+  return {
+    type: 'FeatureCollection',
+    features: stops.map((s) => ({
+      type: 'Feature',
+      properties: { id: s.id, name: s.name, kind: s.kind },
+      geometry: { type: 'Point', coordinates: s.coord },
+    })),
+  };
+}
+
+export function blindFC(roads: BlindRoad[]): FeatureCollection<LineString> {
+  return {
+    type: 'FeatureCollection',
+    features: roads.map((r) => ({
+      type: 'Feature',
+      properties: { dist: r.dist },
+      geometry: { type: 'LineString', coordinates: r.coords },
+    })),
+  };
+}
+
+export const IDS = {
+  blind: 'blind-roads',
+  fastest: 'fastest',
+  fastestGap: 'fastest-gap',
+  dhundh: 'dhundh',
+  dhundhGap: 'dhundh-gap',
+  stops: 'stops',
+} as const;
+
+export const LAYERS = {
+  blind: ['blind-roads-line', 'blind-roads-glow'],
+  fastest: ['fastest-glow', 'fastest-line'],
+  fastestGap: ['fastest-gap-glow', 'fastest-gap-line'],
+  dhundh: ['dhundh-glow', 'dhundh-line'],
+  dhundhGap: ['dhundh-gap-glow', 'dhundh-gap-line'],
+  stops: ['stops-glow', 'stops-dot'],
+} as const;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const widthExpr = (min: number, mid: number, max: number): any => [
+  'interpolate',
+  ['exponential', 1.5],
+  ['zoom'],
+  10,
+  min,
+  13,
+  mid,
+  16,
+  max,
+];
+
+export function addLineLayers(
+  map: maplibregl.Map,
+  sourceId: string,
+  lineId: string,
+  glowId: string,
+  color: string,
+  widths: [number, number, number],
+  opts: { glowOpacity?: number; lineOpacity?: number; dash?: number[]; visible?: boolean } = {},
+) {
+  const vis = opts.visible === false ? 'none' : 'visible';
+  if (!map.getLayer(glowId)) {
+    map.addLayer({
+      id: glowId,
+      type: 'line',
+      source: sourceId,
+      layout: { 'line-cap': 'round', 'line-join': 'round', visibility: vis },
+      paint: {
+        'line-color': color,
+        'line-width': widthExpr(widths[0] * 2.2, widths[1] * 2.4, widths[2] * 2.6),
+        'line-blur': 10,
+        'line-opacity': opts.glowOpacity ?? 0.32,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer(lineId)) {
+    map.addLayer({
+      id: lineId,
+      type: 'line',
+      source: sourceId,
+      layout: { 'line-cap': 'round', 'line-join': 'round', visibility: vis },
+      paint: {
+        'line-color': color,
+        'line-width': widthExpr(widths[0], widths[1], widths[2]),
+        'line-opacity': opts.lineOpacity ?? 1,
+        ...(opts.dash ? { 'line-dasharray': opts.dash } : {}),
+      },
+    } as maplibregl.LayerSpecification);
+  }
+}
+
+/** Add the Dhundh sources and layers (routes, gaps, stops, blind-spot roads) to a map. */
+export function addDhundhLayers(
+  map: maplibregl.Map,
+  data: {
+    fastest: LngLat[];
+    fastestGap: LngLat[];
+    dhundh: LngLat[];
+    dhundhGap: LngLat[];
+    stops: Stop[];
+    blind?: BlindRoad[];
+  },
+  opts: { withBlind?: boolean } = {},
+) {
+  const addSource = (id: string, data: GeoJSON.GeoJSON | FeatureCollection) => {
+    if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: data as never });
+  };
+  addSource(IDS.blind, blindFC(data.blind ?? []));
+  addSource(IDS.fastest, lineFC(data.fastest));
+  addSource(IDS.fastestGap, lineFC(data.fastestGap));
+  addSource(IDS.dhundh, lineFC(data.dhundh));
+  addSource(IDS.dhundhGap, lineFC(data.dhundhGap));
+  addSource(IDS.stops, stopsFC(data.stops));
+
+  // blind-spot roads: sky near a stop -> gap far from one
+  if (!map.getLayer('blind-roads-glow')) {
+    map.addLayer({
+      id: 'blind-roads-glow',
+      type: 'line',
+      source: IDS.blind,
+      layout: { 'line-cap': 'round', 'line-join': 'round', visibility: opts.withBlind ? 'visible' : 'none' },
+      paint: {
+        'line-color': ['interpolate', ['linear'], ['get', 'dist'], 0, COLORS.sky, 700, '#9fb0cf', 1500, COLORS.gap, 2600, COLORS.gap],
+        'line-width': widthExpr(6, 12, 18),
+        'line-blur': 12,
+        'line-opacity': 0.22,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer('blind-roads-line')) {
+    map.addLayer({
+      id: 'blind-roads-line',
+      type: 'line',
+      source: IDS.blind,
+      layout: { 'line-cap': 'round', 'line-join': 'round', visibility: opts.withBlind ? 'visible' : 'none' },
+      paint: {
+        'line-color': ['interpolate', ['linear'], ['get', 'dist'], 0, COLORS.sky, 700, '#9fb0cf', 1500, COLORS.gap, 2600, COLORS.gap],
+        'line-width': widthExpr(1.6, 3.4, 5.4),
+        'line-opacity': 0.78,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+
+  // fastest route in --mist, its longest gap in --gap
+  addLineLayers(map, IDS.fastest, 'fastest-line', 'fastest-glow', COLORS.mist, [2.4, 4, 5.6], { glowOpacity: 0.14, lineOpacity: 0.85 });
+  addLineLayers(map, IDS.fastestGap, 'fastest-gap-line', 'fastest-gap-glow', COLORS.gap, [3.6, 6, 8], { glowOpacity: 0.45, lineOpacity: 1 });
+
+  // Dhundh's route in --sky, its longest gap in --gap
+  addLineLayers(map, IDS.dhundh, 'dhundh-line', 'dhundh-glow', COLORS.sky, [2.8, 4.8, 6.6], { glowOpacity: 0.3, lineOpacity: 1 });
+  addLineLayers(map, IDS.dhundhGap, 'dhundh-gap-line', 'dhundh-gap-glow', COLORS.gap, [4, 6.4, 8.4], { glowOpacity: 0.5, lineOpacity: 1 });
+
+  // mapped stops: amber dots with a soft glow
+  if (!map.getLayer('stops-glow')) {
+    map.addLayer({
+      id: 'stops-glow',
+      type: 'circle',
+      source: IDS.stops,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 7, 14, 13, 17, 18],
+        'circle-blur': 1.1,
+        'circle-opacity': 0.34,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer('stops-dot')) {
+    map.addLayer({
+      id: 'stops-dot',
+      type: 'circle',
+      source: IDS.stops,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2.6, 14, 4.2, 17, 6],
+        'circle-stroke-color': COLORS.night,
+        'circle-stroke-width': 1.2,
+        'circle-opacity': 1,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+}
+
+export function setLayersVisible(map: maplibregl.Map, layerIds: readonly string[], visible: boolean) {
+  const v = visible ? 'visible' : 'none';
+  for (const id of layerIds) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v);
+  }
+}
+
+/** Move camera to show all points of the given routes. */
+export function fitToCoords(
+  map: maplibregl.Map,
+  coords: LngLat[],
+  padding: number | maplibregl.PaddingOptions = 48,
+  opts: { pitch?: number; bearing?: number; maxZoom?: number; duration?: number } = {},
+) {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (const c of coords) {
+    if (c[0] < minLng) minLng = c[0];
+    if (c[1] < minLat) minLat = c[1];
+    if (c[0] > maxLng) maxLng = c[0];
+    if (c[1] > maxLat) maxLat = c[1];
+  }
+  map.fitBounds(
+    [
+      [minLng, minLat],
+      [maxLng, maxLat],
+    ],
+    {
+      padding: typeof padding === 'number' ? { top: padding, bottom: padding, left: padding, right: padding } : padding,
+      pitch: opts.pitch ?? 0,
+      bearing: opts.bearing ?? 0,
+      maxZoom: opts.maxZoom ?? 15,
+      duration: opts.duration ?? 0,
+    },
+  );
+}

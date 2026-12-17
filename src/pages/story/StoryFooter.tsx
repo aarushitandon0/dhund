@@ -1,0 +1,39 @@
+import { Link } from 'react-router-dom';
+import { Logo } from '../../components/Logo';
+import { mapCredit } from '../../lib/mapStyle';
+
+export default function StoryFooter() {
+  return (
+    <footer className="grid-night relative overflow-hidden bg-night px-5 py-24 text-frost sm:px-8 sm:py-28">
+      <div className="mx-auto max-w-6xl px-0">
+        <span className="blink-square blink-square-light mb-8" aria-hidden="true" />
+        <h2 className="display max-w-3xl text-[clamp(2.3rem,6vw,4.6rem)] text-frost">
+          Somewhere to stop, every few hundred metres.
+        </h2>
+
+        <div className="mt-10 flex flex-wrap items-center gap-4">
+          <Link
+            to="/app"
+            className="inline-flex items-center gap-2 rounded-full bg-sky px-6 py-3 text-[0.95rem] font-medium text-night transition-[transform,background-color] duration-300 ease-[var(--ease-expo)] hover:bg-ice active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice"
+          >
+            Try it
+            <svg width="13" height="13" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 9.5 9.5 2.5M4 2.5h5.5V8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </Link>
+          <span className="mono-label text-[10px] text-mist/70">Sample data · Central Delhi</span>
+        </div>
+
+        <div className="mt-16 flex flex-col gap-6 border-t border-white/10 pt-8 sm:flex-row sm:items-center sm:justify-between">
+          <Logo tone="light" />
+          <div className="flex flex-col gap-1.5 sm:items-end">
+            <span className="font-mono text-[11px] text-mist/75">{mapCredit()}</span>
+            <span className="mono-label text-[9.5px] text-mist/70">
+              Sample routes, stops and trip counts · not live router output
+            </span>
+          </div>
+        </div>
+      </div>
+    </footer>
+  );
+}

@@ -1,0 +1,31 @@
+
+===== lucknow_full: 248023 nodes, 350709 directed edges, 6776 reset nodes (B) =====
+
+  trip 1: Hazratganj -> Gomti Nagar (near Lohia Park): straight 4.01 km (nodes 4759 -> 9496)
+    fastest: 10.3 min, 5.0 km, longest gap 1500 m (0.02 s)
+    tradeoff corridor 2.0 km: 0.55 s, corridor used per feasible limit: [2.0, 2.0, 2.0, 2.0, 4.0, 4.0]
+    tradeoff no corridor: 0.37 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000, 1500, 1200, 1000], no corridor=[3000, 2500, 2000, 1500, 1200, 1000]
+
+  trip 2: Hazratganj -> Mahanagar: straight 3.77 km (nodes 4759 -> 41331)
+    fastest: 8.4 min, 4.4 km, longest gap 2770 m (0.01 s)
+    tradeoff corridor 2.0 km: 0.34 s, corridor used per feasible limit: [2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    tradeoff no corridor: 0.18 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000, 1500, 1200, 1000], no corridor=[3000, 2500, 2000, 1500, 1200, 1000]
+
+  Amausi (airport area) -> Gomti Nagar (cross-city): straight 14.22 km (nodes 22547 -> 9496)
+    fastest: 32.2 min, 17.4 km, longest gap 3610 m (0.12 s)
+    tradeoff corridor 2.0 km: 1.40 s, corridor used per feasible limit: [2.0]
+    tradeoff no corridor: 1.03 s
+    same answer: True; feasible limits corridor=[3000], no corridor=[3000]
+
+
+===== TABLE =====
+city | trip | straight km | fastest min | fastest longest gap m | tradeoff s (corridor) | tradeoff s (no corridor) | same answer
+lucknow_full | trip 1: Hazratganj -> Gomti Nagar (near Lohia Park) | 4.01 | 10.3 | 1500 | 0.56 | 0.37 | YES
+lucknow_full | trip 2: Hazratganj -> Mahanagar | 3.77 | 8.4 | 2770 | 0.34 | 0.18 | YES
+lucknow_full | Amausi (airport area) -> Gomti Nagar (cross-city) | 14.22 | 32.2 | 3610 | 1.40 | 1.03 | YES
+
+Tradeoff with corridor: longest time 1.40 s; under 5 s for every trip: YES
+Tradeoff without corridor: longest time 1.03 s
+Wrote C:\Users\Aarushi\Downloads\dhund\backend\data\citywide_timing_lucknow_full.json

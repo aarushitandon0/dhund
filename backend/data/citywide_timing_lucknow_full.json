@@ -1,0 +1,389 @@
+[
+  {
+    "city": "lucknow_full",
+    "trip": "trip 1: Hazratganj -> Gomti Nagar (near Lohia Park)",
+    "straight_km": 4.01,
+    "pickup_node": 4759,
+    "drop_node": 9496,
+    "fastest_min": 10.34,
+    "fastest_gap_m": 1500.0,
+    "fastest_time_s": 0.02,
+    "tradeoff_corridor_s": 0.555,
+    "tradeoff_no_corridor_s": 0.367,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1200,
+        "time_s": 1709.399999999997,
+        "length_m": 12557.899999999996,
+        "longest_gap_m": 1060.0,
+        "feasible": true,
+        "corridor_used_km": 4.0
+      },
+      {
+        "limit": 1000,
+        "time_s": 1968.4999999999973,
+        "length_m": 13487.0,
+        "longest_gap_m": 940.0,
+        "feasible": true,
+        "corridor_used_km": 4.0
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": 620.2999999999998,
+        "length_m": 4980.500000000002,
+        "longest_gap_m": 1500.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": 1709.399999999997,
+        "length_m": 12557.899999999996,
+        "longest_gap_m": 1060.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": 1968.4999999999973,
+        "length_m": 13487.0,
+        "longest_gap_m": 940.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "lucknow_full",
+    "trip": "trip 2: Hazratganj -> Mahanagar",
+    "straight_km": 3.77,
+    "pickup_node": 4759,
+    "drop_node": 41331,
+    "fastest_min": 8.39,
+    "fastest_gap_m": 2770.0,
+    "fastest_time_s": 0.013,
+    "tradeoff_corridor_s": 0.335,
+    "tradeoff_no_corridor_s": 0.184,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 503.3000000000002,
+        "length_m": 4438.999999999997,
+        "longest_gap_m": 2770.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 537.1000000000003,
+        "length_m": 4770.699999999997,
+        "longest_gap_m": 2170.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 576.0000000000001,
+        "length_m": 4434.200000000002,
+        "longest_gap_m": 1920.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": 786.4999999999995,
+        "length_m": 5904.200000000002,
+        "longest_gap_m": 1170.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1200,
+        "time_s": 786.4999999999995,
+        "length_m": 5904.200000000002,
+        "longest_gap_m": 1170.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1000,
+        "time_s": 853.4999999999998,
+        "length_m": 5543.300000000004,
+        "longest_gap_m": 930.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 503.3000000000002,
+        "length_m": 4438.999999999997,
+        "longest_gap_m": 2770.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 537.1000000000003,
+        "length_m": 4770.699999999997,
+        "longest_gap_m": 2170.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 576.0000000000001,
+        "length_m": 4434.200000000002,
+        "longest_gap_m": 1920.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": 786.4999999999995,
+        "length_m": 5904.200000000002,
+        "longest_gap_m": 1170.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": 786.4999999999995,
+        "length_m": 5904.200000000002,
+        "longest_gap_m": 1170.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": 853.4999999999998,
+        "length_m": 5543.300000000004,
+        "longest_gap_m": 930.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "lucknow_full",
+    "trip": "Amausi (airport area) -> Gomti Nagar (cross-city)",
+    "straight_km": 14.22,
+    "pickup_node": 22547,
+    "drop_node": 9496,
+    "fastest_min": 32.2,
+    "fastest_gap_m": 3610.0,
+    "fastest_time_s": 0.116,
+    "tradeoff_corridor_s": 1.402,
+    "tradeoff_no_corridor_s": 1.027,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 2130.099999999996,
+        "length_m": 18621.399999999965,
+        "longest_gap_m": 2970.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 2130.099999999996,
+        "length_m": 18621.399999999965,
+        "longest_gap_m": 2970.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  }
+]

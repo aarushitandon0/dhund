@@ -1,0 +1,18 @@
+Delhi whole city, definition B: reset nodes 32926
+Candidates on primary/secondary/tertiary roads, not reset nodes: 142186
+Simulated trips 3-5 km straight-line (seed 42): 300
+  routed 50/300 trips, 5.2 s
+  routed 100/300 trips, 7.3 s
+  routed 150/300 trips, 9.5 s
+  routed 200/300 trips, 11.7 s
+  routed 250/300 trips, 14.2 s
+  routed 300/300 trips, 16.7 s
+Trips with an over-1500 m stretch on the fastest path: 285 of 300
+Over-limit stretches: 377
+Candidates near an over-limit stretch: 34832
+Candidates that fix at least one trip: 2209
+
+Best candidate:
+  (28.6250, 77.0660)  secondary Shivaji Marg  fixes 4 of 300 trips (1.3%)
+Wrote C:\Users\Aarushi\Downloads\dhund\backend\data\delhi_full\rest_points_B_1500_short.json
+Total time: 24.0 s

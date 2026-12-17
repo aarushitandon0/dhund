@@ -1,0 +1,101 @@
+{
+  "city": "delhi_full",
+  "definition": "B",
+  "label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+  "total_road_length_m": 27775854.5,
+  "share_within_m": {
+    "300": 0.1237,
+    "800": 0.4217,
+    "1500": 0.651,
+    "3000": 0.8335
+  },
+  "roads_with_no_counting_stop_within_3km": 15654,
+  "longest_roads_no_stop_within_3km": [
+    {
+      "name": "Najafgarh Dhansa Road",
+      "highway": "secondary",
+      "length_m": 13437.2,
+      "dist_m": 4797.1,
+      "lat": 28.597756,
+      "lon": 76.898877
+    },
+    {
+      "name": "Najafgarh Dhansa Road",
+      "highway": "secondary",
+      "length_m": 13430.8,
+      "dist_m": 4793.3,
+      "lat": 28.591905,
+      "lon": 76.885973
+    },
+    {
+      "name": "Unnamed",
+      "highway": "tertiary",
+      "length_m": 12747.5,
+      "dist_m": 8127.5,
+      "lat": 28.840695,
+      "lon": 76.894879
+    },
+    {
+      "name": "Najafgarh Daurala Road",
+      "highway": "primary",
+      "length_m": 10130.3,
+      "dist_m": 4867.3,
+      "lat": 28.608422,
+      "lon": 76.97377
+    },
+    {
+      "name": "Najafgarh Daurala Road",
+      "highway": "primary",
+      "length_m": 10121.4,
+      "dist_m": 4860.1,
+      "lat": 28.556563,
+      "lon": 76.936751
+    },
+    {
+      "name": "Unnamed",
+      "highway": "tertiary",
+      "length_m": 9774.8,
+      "dist_m": 13147.8,
+      "lat": 28.805203,
+      "lon": 77.214604
+    },
+    {
+      "name": "Unnamed",
+      "highway": "tertiary",
+      "length_m": 8874.3,
+      "dist_m": 5220.1,
+      "lat": 28.75547,
+      "lon": 76.925736
+    },
+    {
+      "name": "Loni Road",
+      "highway": "trunk",
+      "length_m": 8627.1,
+      "dist_m": 4310.1,
+      "lat": 28.730178,
+      "lon": 77.288943
+    },
+    {
+      "name": "Unnamed",
+      "highway": "secondary",
+      "length_m": 8137.1,
+      "dist_m": 3656.6,
+      "lat": 28.761313,
+      "lon": 76.936304
+    },
+    {
+      "name": "Faridabad-Gurgaon Road",
+      "highway": "primary",
+      "length_m": 7455.3,
+      "dist_m": 3667.6,
+      "lat": 28.413008,
+      "lon": 77.23077
+    }
+  ],
+  "tiles": {
+    "count": 16,
+    "total_gzip_bytes": 6682032,
+    "largest_file": "tile_r2_c3.geojson.gz",
+    "largest_gzip_bytes": 906214
+  }
+}

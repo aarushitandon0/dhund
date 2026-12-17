@@ -8,7 +8,7 @@ import os
 
 from .graph import DATA_DIR, haversine_m
 
-SAMPLE_STEP_M = 25.0  # ASSUMPTION: take a point every 25 m along a route
+SAMPLE_STEP_M = 10.0  # take a point every 10 m along a route (consistent with the router)
 NEAR_RADIUS_M = 100.0  # ASSUMPTION: a point is near a stop within 100 m straight line
 CELL_DEG = 0.002  # about 190-220 m, always larger than NEAR_RADIUS_M
 
@@ -128,6 +128,10 @@ def sample_polyline(polyline_latlon, step=SAMPLE_STEP_M):
 
 def longest_gap(polyline_latlon, stops=None):
     """Find the longest stretch of the polyline with no counting stop within 100 m.
+
+    The polyline is sampled every 10 m; a sample is near a stop when it is within
+    100 m of any counting stop. The longest run of samples with no stop (including
+    the trailing run after the last stop) is reported, consistently with the router.
 
     Returns a dict with:
       longest_gap_m    the length of the longest stretch (metres)

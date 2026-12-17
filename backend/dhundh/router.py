@@ -5,11 +5,11 @@ from __future__ import annotations
 import heapq
 import math
 
-from .graph import get_graph
+from .graph import get_graph, haversine_m
 from .score import longest_gap
 
 # Gap limits in metres, tried in this order by tradeoff().
-LIMITS = [2000, 1500, 1200, 1000, 800, 600, 500, 400, 300]
+LIMITS = [3000, 2500, 2000, 1500, 1200, 1000, 800]
 
 GAP_ROUND_M = 10.0  # round gap up to the nearest 10 m when checking dominance
 
@@ -31,10 +31,29 @@ def _rebuild(prev_node, prev_edge_len, t):
     return path, length
 
 
-def fastest(s, t, g=None):
-    """Plain Dijkstra on time. Returns {path, time_s, length_m} or None."""
-    if g is None:
-        g = get_graph()
+def _corridor_checker(g, s, t, corridor_km):
+    """Return a function node -> bool for the straight-line corridor around s-t.
+
+    A node n is inside the corridor when
+    dist(s, n) + dist(n, t) <= dist(s, t) + 2 * corridor_km (straight-line metres).
+    Returns None when no corridor is set.
+    """
+    if corridor_km is None:
+        return None
+    nodes = g.nodes
+    slat, slon = nodes[s][0], nodes[s][1]
+    tlat, tlon = nodes[t][0], nodes[t][1]
+    direct = haversine_m(slat, slon, tlat, tlon)
+    slack = 2.0 * corridor_km * 1000.0
+
+    def inside(v):
+        nlat, nlon = nodes[v][0], nodes[v][1]
+        return haversine_m(slat, slon, nlat, nlon) + haversine_m(nlat, nlon, tlat, tlon) <= direct + slack
+
+    return inside
+
+
+def _fastest_once(s, t, g, inside):
     adj = g.adj
     n = len(g.nodes)
     dist = [math.inf] * n
@@ -49,6 +68,8 @@ def fastest(s, t, g=None):
         if v == t:
             path, length = _rebuild(prev, edge_len, t)
             return {"path": path, "time_s": tm, "length_m": length}
+        if inside is not None and not inside(v):
+            continue  # only expand nodes inside the corridor
         for w, length, time in adj[v]:
             nt = tm + time
             if nt < dist[w]:
@@ -59,14 +80,29 @@ def fastest(s, t, g=None):
     return None
 
 
-def gap_limited(s, t, L, g=None):
-    """Quickest path that never travels more than L metres without passing a reset node.
+def fastest(s, t, g=None, corridor_km=None):
+    """Plain Dijkstra on time. Returns {path, time_s, length_m, corridor_used_km} or None.
 
-    Label-setting search over (time, gap) labels, with Pareto dominance.
-    Returns {path, time_s, length_m} or None if no route meets the limit.
+    With corridor_km, only nodes inside the straight-line corridor around s-t are
+    expanded. If that finds nothing, the corridor is doubled once, then dropped
+    (corridor_used_km is then 2 * corridor_km or None).
     """
     if g is None:
         g = get_graph()
+    attempts = [corridor_km, corridor_km * 2.0 if corridor_km is not None else None, None]
+    tried = []
+    for c in attempts:
+        if c in tried:
+            continue
+        tried.append(c)
+        res = _fastest_once(s, t, g, _corridor_checker(g, s, t, c))
+        if res is not None:
+            res["corridor_used_km"] = c
+            return res
+    return None
+
+
+def _gap_limited_once(s, t, L, g, inside):
     adj = g.adj
     reset = g.reset
     n = len(g.nodes)
@@ -122,6 +158,9 @@ def gap_limited(s, t, L, g=None):
             path.reverse()
             return {"path": path, "time_s": tm, "length_m": rec_len[idx]}
 
+        if inside is not None and not inside(v):
+            continue  # only expand nodes inside the corridor
+
         base_len = rec_len[idx]
         for w, length, time in adj[v]:
             ng = gap + length
@@ -144,6 +183,30 @@ def gap_limited(s, t, L, g=None):
     return None
 
 
+def gap_limited(s, t, L, g=None, corridor_km=None):
+    """Quickest path that never travels more than L metres without passing a reset node.
+
+    Label-setting search over (time, gap) labels, with Pareto dominance.
+    Returns {path, time_s, length_m, corridor_used_km} or None if no route meets
+    the limit. With corridor_km, only nodes inside the straight-line corridor
+    around s-t are expanded; if no route is found the corridor is doubled once,
+    then dropped.
+    """
+    if g is None:
+        g = get_graph()
+    attempts = [corridor_km, corridor_km * 2.0 if corridor_km is not None else None, None]
+    tried = []
+    for c in attempts:
+        if c in tried:
+            continue
+        tried.append(c)
+        res = _gap_limited_once(s, t, L, g, _corridor_checker(g, s, t, c))
+        if res is not None:
+            res["corridor_used_km"] = c
+            return res
+    return None
+
+
 def path_polyline(path, g=None):
     """Lat/lon points for a node path."""
     if g is None:
@@ -152,24 +215,33 @@ def path_polyline(path, g=None):
     return [[nodes[v][0], nodes[v][1]] for v in path]
 
 
-def tradeoff(s, t, g=None, stops=None):
+def tradeoff(s, t, g=None, stops=None, corridor_km=None):
     """Fastest path, then gap_limited for each limit in LIMITS.
 
-    Returns a list of {limit, time_s, length_m, longest_gap_m, feasible}.
-    A limit is skipped (reusing the previous path) when that path already meets it.
+    Returns a list of {limit, time_s, length_m, longest_gap_m, feasible,
+    corridor_used_km}. A limit is skipped (reusing the previous path) when that
+    path already meets it. corridor_km is passed to fastest and gap_limited.
     """
     if g is None:
         g = get_graph()
-    f = fastest(s, t, g)
+    f = fastest(s, t, g, corridor_km=corridor_km)
     if f is None:
         return [
-            {"limit": L, "time_s": None, "length_m": None, "longest_gap_m": None, "feasible": False}
+            {
+                "limit": L,
+                "time_s": None,
+                "length_m": None,
+                "longest_gap_m": None,
+                "feasible": False,
+                "corridor_used_km": None,
+            }
             for L in LIMITS
         ]
     last_path = f["path"]
     last_time = f["time_s"]
     last_len = f["length_m"]
     last_score = longest_gap(path_polyline(last_path, g), stops)
+    last_corridor = f.get("corridor_used_km")
 
     out = []
     for L in LIMITS:
@@ -181,13 +253,21 @@ def tradeoff(s, t, g=None, stops=None):
                     "length_m": last_len,
                     "longest_gap_m": last_score["longest_gap_m"],
                     "feasible": True,
+                    "corridor_used_km": last_corridor,
                 }
             )
             continue
-        res = gap_limited(s, t, L, g)
+        res = gap_limited(s, t, L, g, corridor_km=corridor_km)
         if res is None:
             out.append(
-                {"limit": L, "time_s": None, "length_m": None, "longest_gap_m": None, "feasible": False}
+                {
+                    "limit": L,
+                    "time_s": None,
+                    "length_m": None,
+                    "longest_gap_m": None,
+                    "feasible": False,
+                    "corridor_used_km": None,
+                }
             )
             continue
         sc = longest_gap(path_polyline(res["path"], g), stops)
@@ -195,6 +275,7 @@ def tradeoff(s, t, g=None, stops=None):
         last_time = res["time_s"]
         last_len = res["length_m"]
         last_score = sc
+        last_corridor = res.get("corridor_used_km")
         out.append(
             {
                 "limit": L,
@@ -202,6 +283,7 @@ def tradeoff(s, t, g=None, stops=None):
                 "length_m": res["length_m"],
                 "longest_gap_m": sc["longest_gap_m"],
                 "feasible": True,
+                "corridor_used_km": last_corridor,
             }
         )
     return out

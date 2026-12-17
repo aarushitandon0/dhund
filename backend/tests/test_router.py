@@ -159,3 +159,45 @@ def test_longest_gap_with_no_stops_is_whole_line():
     res = longest_gap(polyline, [])
     assert res["longest_gap_m"] == pytest.approx(800.0, abs=15.0)
     assert res["next_stop_m"] is None
+
+
+def test_corridor_huge_matches_no_corridor():
+    g = make_graph()
+    plain = fastest(0, 4, g)
+    wide = fastest(0, 4, g, corridor_km=1000)
+    assert wide["path"] == plain["path"]
+    assert wide["time_s"] == pytest.approx(plain["time_s"])
+    assert wide["corridor_used_km"] == 1000
+
+    plain_lim = gap_limited(0, 4, 700, g)
+    wide_lim = gap_limited(0, 4, 700, g, corridor_km=1000)
+    assert wide_lim["path"] == plain_lim["path"]
+    assert wide_lim["time_s"] == pytest.approx(plain_lim["time_s"])
+
+
+def test_corridor_small_is_never_better_and_respects_limit():
+    g = make_graph()
+    plain = fastest(0, 4, g)
+    for corridor in (0.001, 0.1, 0.5, 1.0):
+        res = fastest(0, 4, g, corridor_km=corridor)
+        assert res is not None
+        assert res["time_s"] >= plain["time_s"] - 1e-9
+        assert res["corridor_used_km"] in (corridor, corridor * 2.0, None)
+    for corridor in (0.001, 0.5, 1.0):
+        plain_lim = gap_limited(0, 4, 700, g)
+        res = gap_limited(0, 4, 700, g, corridor_km=corridor)
+        if res is None:
+            continue
+        assert res["time_s"] >= plain_lim["time_s"] - 1e-9
+        assert max_stretch_without_reset(res["path"], g) <= 700
+
+
+def test_corridor_too_small_falls_back_to_no_corridor():
+    g = make_graph()
+    plain = gap_limited(0, 4, 700, g)
+    # The 700 m route detours via node 3, about 1.1 km off the straight line.
+    # A 1 m corridor misses it, doubling still misses it, so the search falls
+    # back to no corridor.
+    res = gap_limited(0, 4, 700, g, corridor_km=0.001)
+    assert res["path"] == plain["path"]
+    assert res["corridor_used_km"] is None

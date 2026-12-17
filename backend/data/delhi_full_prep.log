@@ -1,0 +1,38 @@
+
+===== Delhi (delhi_full), bbox (76.84, 28.4, 77.35, 28.88), output C:\Users\Aarushi\Downloads\dhund\backend\data\delhi_full =====
+  tile 1/4 (76.84, 28.4, 77.1, 28.645): 64937 nodes, 171699 edges, 111.2 s
+    stops: 438 downloaded (438 unique so far), 314.8 s
+  tile 2/4 (77.09, 28.4, 77.35, 28.645): 70469 nodes, 181612 edges, 104.4 s
+    stops: 828 downloaded (1227 unique so far), 304.3 s
+  tile 3/4 (76.84, 28.635, 77.1, 28.88): 56290 nodes, 156191 edges, 422.8 s
+    stops: 130 downloaded (1348 unique so far), 214.4 s
+  tile 4/4 (77.09, 28.635, 77.35, 28.88): 93949 nodes, 256304 edges, 231.0 s
+    stops: 589 downloaded (1835 unique so far), 108.0 s
+  download time: roads 869.5 s, stops 941.5 s
+  merged: 266189 nodes, 712970 edges (163 duplicate edges dropped)
+  after removing motorways: 265961 nodes, 712458 edges
+  largest strongly connected component: 265443 nodes, 711617 edges
+  densified: 918661 nodes, 1364835 directed edges
+Stops: 899 hospitals, 17 24/7 fuel, 18 24/7 pharmacies, 461 hours-unknown fuel, 392 hours-unknown pharmacies, 6 limited-hours fuel, 42 limited-hours pharmacies
+  total stops: A=934, B=1787, C=1383
+  reset nodes: A=19440, B=32926, C=25991 of 918661
+  area: 2656.5 km2; stops per km2: A=0.35, B=0.67
+  Computing road distance to nearest stop (definition B) ...
+  Writing blind-spot roads (definition B) ...
+  blind-spot roads: 159041 ways, 61.1 s
+
+  Nodes: 918661
+  Directed edges: 1364835
+  Roads before densifying: 711617 (after SCC; raw original ways: 711617)
+  Output files:
+    graph.json.gz: 13220 KB (12.91 MB)
+    node_road.json.gz: 457 KB (0.45 MB)
+    stops.geojson: 565 KB (0.55 MB)
+    reset_A.json: 130 KB (0.13 MB)
+    reset_B.json: 220 KB (0.21 MB)
+    reset_C.json: 173 KB (0.17 MB)
+    roads_blindspot_B.geojson.gz: 6521 KB (6.37 MB)
+    LICENSE-DATA.md: 0 KB (0.00 MB)
+  Total prep time: 1967.2 s
+
+Wrote C:\Users\Aarushi\Downloads\dhund\backend\data\delhi_full\prep_summary.json

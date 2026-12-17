@@ -1,0 +1,34 @@
+
+===== Lucknow (lucknow_full), bbox (80.82, 26.74, 81.08, 26.98), output C:\Users\Aarushi\Downloads\dhund\backend\data\lucknow_full =====
+  tile 1/2 (80.82, 26.74, 81.08, 26.865): 33074 nodes, 85772 edges, 317.3 s
+    stops: 191 downloaded (191 unique so far), 99.0 s
+  tile 2/2 (80.82, 26.855, 81.08, 26.98): 34597 nodes, 89833 edges, 230.5 s
+    stops: 161 downloaded (328 unique so far), 205.0 s
+  download time: roads 547.8 s, stops 304.1 s
+  merged: 64509 nodes, 167429 edges (110 duplicate edges dropped)
+  after removing motorways: 64486 nodes, 167340 edges
+  largest strongly connected component: 64280 nodes, 166966 edges
+  densified: 248023 nodes, 350709 directed edges
+Stops: 262 hospitals, 2 24/7 fuel, 0 24/7 pharmacies, 40 hours-unknown fuel, 22 hours-unknown pharmacies, 1 limited-hours fuel, 1 limited-hours pharmacies
+  total stops: A=264, B=326, C=305
+  reset nodes: A=5491, B=6776, C=6423 of 248023
+  area: 688.3 km2; stops per km2: A=0.38, B=0.47
+  Computing road distance to nearest stop (definition B) ...
+  Writing blind-spot roads (definition B) ...
+  blind-spot roads: 38743 ways, 11.0 s
+
+  Nodes: 248023
+  Directed edges: 350709
+  Roads before densifying: 166966 (after SCC; raw original ways: 166966)
+  Output files:
+    graph.json.gz: 3423 KB (3.34 MB)
+    node_road.json.gz: 62 KB (0.06 MB)
+    stops.geojson: 94 KB (0.09 MB)
+    reset_A.json: 34 KB (0.03 MB)
+    reset_B.json: 42 KB (0.04 MB)
+    reset_C.json: 40 KB (0.04 MB)
+    roads_blindspot_B.geojson.gz: 1496 KB (1.46 MB)
+    LICENSE-DATA.md: 0 KB (0.00 MB)
+  Total prep time: 882.1 s
+
+Wrote C:\Users\Aarushi\Downloads\dhund\backend\data\lucknow_full\prep_summary.json

@@ -1,0 +1,52 @@
+
+===== delhi_full: 918661 nodes, 1364835 directed edges, 32926 reset nodes (B) =====
+
+  short 1: Karol Bagh -> Connaught Place: straight 3.37 km (nodes 887625 -> 65041)
+    fastest: 10.2 min, 4.5 km, longest gap 910 m (0.04 s)
+    tradeoff corridor 2.0 km: 0.18 s, corridor used per feasible limit: [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    tradeoff no corridor: 0.09 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000, 1500, 1200, 1000, 800], no corridor=[3000, 2500, 2000, 1500, 1200, 1000, 800]
+
+  short 2: Paharganj -> India Gate: straight 3.76 km (nodes 466803 -> 65307)
+    fastest: 9.5 min, 4.6 km, longest gap 2368 m (0.04 s)
+    tradeoff corridor 2.0 km: 3.92 s, corridor used per feasible limit: [2.0, 2.0, 2.0]
+    tradeoff no corridor: 2.86 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000], no corridor=[3000, 2500, 2000]
+
+  short 3: Lajpat Nagar -> Hauz Khas: straight 4.68 km (nodes 77278 -> 91096)
+    fastest: 13.0 min, 6.8 km, longest gap 1364 m (0.06 s)
+    tradeoff corridor 2.0 km: 0.99 s, corridor used per feasible limit: [2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    tradeoff no corridor: 0.60 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000, 1500, 1200, 1000], no corridor=[3000, 2500, 2000, 1500, 1200, 1000]
+
+  Rohini -> Saket (north to south): straight 23.49 km (nodes 763610 -> 569433)
+    fastest: 57.0 min, 31.5 km, longest gap 3680 m (1.19 s)
+    tradeoff corridor 2.0 km: 22.31 s, corridor used per feasible limit: [2.0, 2.0, 2.0]
+    tradeoff no corridor: 23.62 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000], no corridor=[3000, 2500, 2000]
+
+  Mayur Vihar -> Janakpuri (east to west): straight 20.11 km (nodes 521159 -> 411028)
+    fastest: 45.9 min, 26.6 km, longest gap 7960 m (0.83 s)
+    tradeoff corridor 2.0 km: 16.79 s, corridor used per feasible limit: [4.0]
+    tradeoff no corridor: 13.38 s
+    same answer: True; feasible limits corridor=[3000], no corridor=[3000]
+
+  Civil Lines -> Saket (across the centre): straight 17.48 km (nodes 769781 -> 569433)
+    fastest: 39.9 min, 21.1 km, longest gap 4440 m (0.73 s)
+    tradeoff corridor 2.0 km: 8.46 s, corridor used per feasible limit: [2.0, 2.0, 2.0]
+    tradeoff no corridor: 16.77 s
+    same answer: True; feasible limits corridor=[3000, 2500, 2000], no corridor=[3000, 2500, 2000]
+
+
+===== TABLE =====
+city | trip | straight km | fastest min | fastest longest gap m | tradeoff s (corridor) | tradeoff s (no corridor) | same answer
+delhi_full | short 1: Karol Bagh -> Connaught Place | 3.37 | 10.2 | 910 | 0.18 | 0.09 | YES
+delhi_full | short 2: Paharganj -> India Gate | 3.76 | 9.5 | 2368 | 3.92 | 2.86 | YES
+delhi_full | short 3: Lajpat Nagar -> Hauz Khas | 4.68 | 13.0 | 1364 | 0.99 | 0.60 | YES
+delhi_full | Rohini -> Saket (north to south) | 23.49 | 57.0 | 3680 | 22.32 | 23.62 | YES
+delhi_full | Mayur Vihar -> Janakpuri (east to west) | 20.11 | 45.9 | 7960 | 16.79 | 13.38 | YES
+delhi_full | Civil Lines -> Saket (across the centre) | 17.48 | 39.9 | 4440 | 8.46 | 16.77 | YES
+
+Tradeoff with corridor: longest time 22.32 s; under 5 s for every trip: NO
+Tradeoff without corridor: longest time 23.62 s
+Wrote C:\Users\Aarushi\Downloads\dhund\backend\data\citywide_timing_delhi_full.json

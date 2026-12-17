@@ -1,0 +1,776 @@
+[
+  {
+    "city": "delhi_full",
+    "trip": "short 1: Karol Bagh -> Connaught Place",
+    "straight_km": 3.37,
+    "pickup_node": 887625,
+    "drop_node": 65041,
+    "fastest_min": 10.17,
+    "fastest_gap_m": 910.0,
+    "fastest_time_s": 0.037,
+    "tradeoff_corridor_s": 0.183,
+    "tradeoff_no_corridor_s": 0.089,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1200,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1000,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 800,
+        "time_s": 699.399999999999,
+        "length_m": 5225.500000000003,
+        "longest_gap_m": 560.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": 610.0999999999992,
+        "length_m": 4490.000000000003,
+        "longest_gap_m": 910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": 699.399999999999,
+        "length_m": 5225.500000000003,
+        "longest_gap_m": 560.0,
+        "feasible": true,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "delhi_full",
+    "trip": "short 2: Paharganj -> India Gate",
+    "straight_km": 3.76,
+    "pickup_node": 466803,
+    "drop_node": 65307,
+    "fastest_min": 9.53,
+    "fastest_gap_m": 2367.9,
+    "fastest_time_s": 0.038,
+    "tradeoff_corridor_s": 3.92,
+    "tradeoff_no_corridor_s": 2.861,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 572.0000000000002,
+        "length_m": 4626.999999999999,
+        "longest_gap_m": 2367.899101066233,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 572.0000000000002,
+        "length_m": 4626.999999999999,
+        "longest_gap_m": 2367.899101066233,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 578.7000000000002,
+        "length_m": 4768.600000000002,
+        "longest_gap_m": 1811.7542608578624,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 572.0000000000002,
+        "length_m": 4626.999999999999,
+        "longest_gap_m": 2367.899101066233,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 572.0000000000002,
+        "length_m": 4626.999999999999,
+        "longest_gap_m": 2367.899101066233,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 578.7000000000002,
+        "length_m": 4768.600000000002,
+        "longest_gap_m": 1811.7542608578624,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "delhi_full",
+    "trip": "short 3: Lajpat Nagar -> Hauz Khas",
+    "straight_km": 4.68,
+    "pickup_node": 77278,
+    "drop_node": 91096,
+    "fastest_min": 13.01,
+    "fastest_gap_m": 1363.6,
+    "fastest_time_s": 0.057,
+    "tradeoff_corridor_s": 0.986,
+    "tradeoff_no_corridor_s": 0.598,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1200,
+        "time_s": 873.2999999999994,
+        "length_m": 7261.0,
+        "longest_gap_m": 1030.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1000,
+        "time_s": 1620.4000000000003,
+        "length_m": 10847.300000000016,
+        "longest_gap_m": 930.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": 780.9,
+        "length_m": 6798.200000000004,
+        "longest_gap_m": 1363.5590160186575,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": 873.2999999999994,
+        "length_m": 7261.0,
+        "longest_gap_m": 1030.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": 1620.4000000000003,
+        "length_m": 10847.300000000016,
+        "longest_gap_m": 930.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "delhi_full",
+    "trip": "Rohini -> Saket (north to south)",
+    "straight_km": 23.49,
+    "pickup_node": 763610,
+    "drop_node": 569433,
+    "fastest_min": 57.01,
+    "fastest_gap_m": 3680.0,
+    "fastest_time_s": 1.194,
+    "tradeoff_corridor_s": 22.315,
+    "tradeoff_no_corridor_s": 23.621,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 3877.0000000000055,
+        "length_m": 33633.79999999994,
+        "longest_gap_m": 2830.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 4155.1000000000095,
+        "length_m": 34984.999999999985,
+        "longest_gap_m": 2190.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 4380.500000000011,
+        "length_m": 35781.200000000004,
+        "longest_gap_m": 1940.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 3877.0000000000055,
+        "length_m": 33633.79999999994,
+        "longest_gap_m": 2830.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 4155.1000000000095,
+        "length_m": 34984.999999999985,
+        "longest_gap_m": 2190.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 4380.500000000011,
+        "length_m": 35781.200000000004,
+        "longest_gap_m": 1940.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "delhi_full",
+    "trip": "Mayur Vihar -> Janakpuri (east to west)",
+    "straight_km": 20.11,
+    "pickup_node": 521159,
+    "drop_node": 411028,
+    "fastest_min": 45.92,
+    "fastest_gap_m": 7960.0,
+    "fastest_time_s": 0.829,
+    "tradeoff_corridor_s": 16.791,
+    "tradeoff_no_corridor_s": 13.383,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 4028.0000000000136,
+        "length_m": 35542.30000000005,
+        "longest_gap_m": 2910.0,
+        "feasible": true,
+        "corridor_used_km": 4.0
+      },
+      {
+        "limit": 2500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 4028.0000000000136,
+        "length_m": 35542.30000000005,
+        "longest_gap_m": 2910.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  },
+  {
+    "city": "delhi_full",
+    "trip": "Civil Lines -> Saket (across the centre)",
+    "straight_km": 17.48,
+    "pickup_node": 769781,
+    "drop_node": 569433,
+    "fastest_min": 39.92,
+    "fastest_gap_m": 4440.0,
+    "fastest_time_s": 0.734,
+    "tradeoff_corridor_s": 8.461,
+    "tradeoff_no_corridor_s": 16.768,
+    "same_answer": true,
+    "tradeoff_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 2495.600000000005,
+        "length_m": 21922.299999999967,
+        "longest_gap_m": 2870.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2500,
+        "time_s": 2550.5000000000073,
+        "length_m": 21834.999999999964,
+        "longest_gap_m": 2220.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 2000,
+        "time_s": 2963.700000000005,
+        "length_m": 24616.299999999992,
+        "longest_gap_m": 1950.0,
+        "feasible": true,
+        "corridor_used_km": 2.0
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ],
+    "tradeoff_no_corridor": [
+      {
+        "limit": 3000,
+        "time_s": 2495.600000000005,
+        "length_m": 21922.299999999967,
+        "longest_gap_m": 2870.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2500,
+        "time_s": 2550.5000000000073,
+        "length_m": 21834.999999999964,
+        "longest_gap_m": 2220.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 2000,
+        "time_s": 2963.700000000005,
+        "length_m": 24616.299999999992,
+        "longest_gap_m": 1950.0,
+        "feasible": true,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1500,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1200,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 1000,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      },
+      {
+        "limit": 800,
+        "time_s": null,
+        "length_m": null,
+        "longest_gap_m": null,
+        "feasible": false,
+        "corridor_used_km": null
+      }
+    ]
+  }
+]

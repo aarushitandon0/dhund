@@ -1,0 +1,65 @@
+{
+  "delhi central (old)": {
+    "path": "C:\\Users\\Aarushi\\Downloads\\dhund\\backend\\data\\graph.json.gz",
+    "file_mb": 1.345846176147461,
+    "nodes": 92776,
+    "edges": 137603,
+    "load_s": [
+      0.1731712000000698,
+      0.18927489999987301,
+      0.1823701000012079
+    ],
+    "load_s_min": 0.1731712000000698,
+    "load_s_mean": 0.18160540000038358,
+    "tracemalloc_peak_mb": [
+      50.04000473022461
+    ],
+    "working_set_peak_mb": [
+      73.1328125,
+      72.0859375,
+      72.09375
+    ]
+  },
+  "delhi_full": {
+    "path": "C:\\Users\\Aarushi\\Downloads\\dhund\\backend\\data\\delhi_full\\graph.json.gz",
+    "file_mb": 12.909892082214355,
+    "nodes": 918661,
+    "edges": 1364835,
+    "load_s": [
+      2.1070027999994636,
+      1.9059290999994118,
+      1.953506700001526
+    ],
+    "load_s_min": 1.9059290999994118,
+    "load_s_mean": 1.9888128666668006,
+    "tracemalloc_peak_mb": [
+      496.3695363998413
+    ],
+    "working_set_peak_mb": [
+      585.40234375,
+      584.859375,
+      583.40625
+    ]
+  },
+  "lucknow_full": {
+    "path": "C:\\Users\\Aarushi\\Downloads\\dhund\\backend\\data\\lucknow_full\\graph.json.gz",
+    "file_mb": 3.342386245727539,
+    "nodes": 248023,
+    "edges": 350709,
+    "load_s": [
+      0.5491569000005256,
+      0.5791305999991891,
+      0.5490775999987818
+    ],
+    "load_s_min": 0.5490775999987818,
+    "load_s_mean": 0.5591216999994989,
+    "tracemalloc_peak_mb": [
+      130.86688613891602
+    ],
+    "working_set_peak_mb": [
+      164.515625,
+      163.93359375,
+      163.8671875
+    ]
+  }
+}

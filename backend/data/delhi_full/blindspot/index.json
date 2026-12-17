@@ -1,0 +1,224 @@
+{
+  "city": "delhi_full",
+  "grid": [
+    4,
+    4
+  ],
+  "bbox": [
+    76.84,
+    28.4,
+    77.35,
+    28.88
+  ],
+  "definition": "B",
+  "tiles": [
+    {
+      "file": "tile_r0_c0.geojson.gz",
+      "bounds": [
+        76.84,
+        28.4,
+        76.9675,
+        28.52
+      ],
+      "features": 3560,
+      "raw_bytes": 1475923,
+      "gzip_bytes": 207065,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r0_c1.geojson.gz",
+      "bounds": [
+        76.9675,
+        28.4,
+        77.095,
+        28.52
+      ],
+      "features": 13361,
+      "raw_bytes": 3945069,
+      "gzip_bytes": 506326,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r0_c2.geojson.gz",
+      "bounds": [
+        77.095,
+        28.4,
+        77.2225,
+        28.52
+      ],
+      "features": 5621,
+      "raw_bytes": 2162814,
+      "gzip_bytes": 299353,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r0_c3.geojson.gz",
+      "bounds": [
+        77.2225,
+        28.4,
+        77.35,
+        28.52
+      ],
+      "features": 12875,
+      "raw_bytes": 3824967,
+      "gzip_bytes": 470513,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c0.geojson.gz",
+      "bounds": [
+        76.84,
+        28.52,
+        76.9675,
+        28.64
+      ],
+      "features": 3339,
+      "raw_bytes": 1364923,
+      "gzip_bytes": 189247,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c1.geojson.gz",
+      "bounds": [
+        76.9675,
+        28.52,
+        77.095,
+        28.64
+      ],
+      "features": 16461,
+      "raw_bytes": 5049069,
+      "gzip_bytes": 643156,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c2.geojson.gz",
+      "bounds": [
+        77.095,
+        28.52,
+        77.2225,
+        28.64
+      ],
+      "features": 10584,
+      "raw_bytes": 3219388,
+      "gzip_bytes": 434180,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c3.geojson.gz",
+      "bounds": [
+        77.2225,
+        28.52,
+        77.35,
+        28.64
+      ],
+      "features": 14292,
+      "raw_bytes": 4159426,
+      "gzip_bytes": 548540,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r2_c0.geojson.gz",
+      "bounds": [
+        76.84,
+        28.64,
+        76.9675,
+        28.76
+      ],
+      "features": 5020,
+      "raw_bytes": 1826056,
+      "gzip_bytes": 248682,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r2_c1.geojson.gz",
+      "bounds": [
+        76.9675,
+        28.64,
+        77.095,
+        28.76
+      ],
+      "features": 15018,
+      "raw_bytes": 4658685,
+      "gzip_bytes": 577833,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r2_c2.geojson.gz",
+      "bounds": [
+        77.095,
+        28.64,
+        77.2225,
+        28.76
+      ],
+      "features": 21520,
+      "raw_bytes": 6240298,
+      "gzip_bytes": 798420,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r2_c3.geojson.gz",
+      "bounds": [
+        77.2225,
+        28.64,
+        77.35,
+        28.76
+      ],
+      "features": 22017,
+      "raw_bytes": 6969065,
+      "gzip_bytes": 906214,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r3_c0.geojson.gz",
+      "bounds": [
+        76.84,
+        28.76,
+        76.9675,
+        28.88
+      ],
+      "features": 1831,
+      "raw_bytes": 818940,
+      "gzip_bytes": 117181,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r3_c1.geojson.gz",
+      "bounds": [
+        76.9675,
+        28.76,
+        77.095,
+        28.88
+      ],
+      "features": 6140,
+      "raw_bytes": 2139400,
+      "gzip_bytes": 278585,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r3_c2.geojson.gz",
+      "bounds": [
+        77.095,
+        28.76,
+        77.2225,
+        28.88
+      ],
+      "features": 5517,
+      "raw_bytes": 1835555,
+      "gzip_bytes": 237943,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r3_c3.geojson.gz",
+      "bounds": [
+        77.2225,
+        28.76,
+        77.35,
+        28.88
+      ],
+      "features": 3975,
+      "raw_bytes": 1551198,
+      "gzip_bytes": 218794,
+      "split_depth": 0
+    }
+  ]
+}

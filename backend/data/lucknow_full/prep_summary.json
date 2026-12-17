@@ -1,0 +1,52 @@
+{
+  "city": "lucknow_full",
+  "nodes": 248023,
+  "edges": 350709,
+  "roads_before_densify": 166966,
+  "original_ways": 166966,
+  "tile_times": [
+    [
+      [
+        80.82,
+        26.74,
+        81.08,
+        26.865
+      ],
+      317.3049493999997,
+      99.04131529999995
+    ],
+    [
+      [
+        80.82,
+        26.855,
+        81.08,
+        26.98
+      ],
+      230.45228769999994,
+      205.01390939999965
+    ]
+  ],
+  "total_prep_s": 882.1056277000007,
+  "stops": {
+    "hospitals": 262,
+    "fuel_24_7": 2,
+    "pharmacy_24_7": 0,
+    "fuel_hours_unknown": 40,
+    "pharmacy_hours_unknown": 22,
+    "fuel_limited_hours": 1,
+    "pharmacy_limited_hours": 1,
+    "total_A": 264,
+    "total_B": 326,
+    "total_C": 305
+  },
+  "reset_nodes": {
+    "A": 5491,
+    "B": 6776,
+    "C": 6423
+  },
+  "area_km2": 688.2965775574747,
+  "stops_per_km2": {
+    "A": 0.38355559014523105,
+    "B": 0.473633039346005
+  }
+}

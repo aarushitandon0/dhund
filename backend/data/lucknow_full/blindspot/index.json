@@ -1,0 +1,68 @@
+{
+  "city": "lucknow_full",
+  "grid": [
+    2,
+    2
+  ],
+  "bbox": [
+    80.82,
+    26.74,
+    81.08,
+    26.98
+  ],
+  "definition": "B",
+  "tiles": [
+    {
+      "file": "tile_r0_c0.geojson.gz",
+      "bounds": [
+        80.82,
+        26.74,
+        80.95,
+        26.86
+      ],
+      "features": 11354,
+      "raw_bytes": 3404921,
+      "gzip_bytes": 448150,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r0_c1.geojson.gz",
+      "bounds": [
+        80.95,
+        26.74,
+        81.08,
+        26.86
+      ],
+      "features": 8036,
+      "raw_bytes": 2374717,
+      "gzip_bytes": 314795,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c0.geojson.gz",
+      "bounds": [
+        80.82,
+        26.86,
+        80.95,
+        26.98
+      ],
+      "features": 9380,
+      "raw_bytes": 2813996,
+      "gzip_bytes": 368492,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c1.geojson.gz",
+      "bounds": [
+        80.95,
+        26.86,
+        81.08,
+        26.98
+      ],
+      "features": 10401,
+      "raw_bytes": 3068371,
+      "gzip_bytes": 402107,
+      "split_depth": 0
+    }
+  ]
+}

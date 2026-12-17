@@ -387,6 +387,150 @@ export function addRideLayers(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Simulated ride overlay: travelled / remaining line, headlight cone, rider,
+// pulse ring and the ember pulse when a mapped stop is passed
+// ---------------------------------------------------------------------------
+
+export const RIDE_OVERLAY_IDS = {
+  travelled: 'ride-travelled',
+  remaining: 'ride-remaining',
+  rider: 'ride-rider',
+  stopPulse: 'ride-stop-pulse',
+} as const;
+
+/** Base-style layers that cost the most to draw at a steep pitch. */
+const HEAVY_BASE_LAYERS = ['building', 'landcover-wood', 'landuse', 'park', 'waterway', 'railway', 'boundary', 'road-path'];
+
+export const RIDE_OVERLAY_LAYERS = {
+  cone: 'ride-cone-fill',
+  travelled: 'ride-travelled-line',
+  remaining: 'ride-remaining-line',
+  stopPulse: 'ride-stop-pulse-dot',
+  riderPulse: 'ride-rider-pulse',
+  riderDot: 'ride-rider-dot',
+} as const;
+
+const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+export function emptyFC(): FeatureCollection {
+  return { type: 'FeatureCollection', features: [] };
+}
+
+/** Create the ride overlay sources and layers once (they start empty). */
+export function addRideOverlayLayers(map: maplibregl.Map) {
+  if (!map.getSource(RIDE_OVERLAY_IDS.travelled)) {
+    map.addSource(RIDE_OVERLAY_IDS.travelled, { type: 'geojson', data: EMPTY_FC as never });
+  }
+  if (!map.getSource(RIDE_OVERLAY_IDS.remaining)) {
+    map.addSource(RIDE_OVERLAY_IDS.remaining, { type: 'geojson', data: EMPTY_FC as never });
+  }
+  if (!map.getSource(RIDE_OVERLAY_IDS.rider)) {
+    map.addSource(RIDE_OVERLAY_IDS.rider, { type: 'geojson', data: EMPTY_FC as never });
+  }
+  if (!map.getSource(RIDE_OVERLAY_IDS.stopPulse)) {
+    map.addSource(RIDE_OVERLAY_IDS.stopPulse, { type: 'geojson', data: EMPTY_FC as never });
+  }
+
+  // headlight cone: low-opacity ice fan ahead of the rider (same source as the rider)
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.cone)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.cone,
+      type: 'fill',
+      source: RIDE_OVERLAY_IDS.rider,
+      filter: ['==', ['get', 'kind'], 'cone'],
+      layout: { visibility: 'none' },
+      paint: { 'fill-color': COLORS.ice, 'fill-opacity': 0.16 },
+    } as maplibregl.LayerSpecification);
+  }
+  // travelled part of the route: muted slate
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.travelled)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.travelled,
+      type: 'line',
+      source: RIDE_OVERLAY_IDS.travelled,
+      layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
+      paint: {
+        'line-color': COLORS.slate,
+        'line-width': widthExpr(2.4, 4, 5.6),
+        'line-opacity': 0.7,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // remaining part: the normal sky blue
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.remaining)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.remaining,
+      type: 'line',
+      source: RIDE_OVERLAY_IDS.remaining,
+      layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
+      paint: {
+        'line-color': COLORS.sky,
+        'line-width': widthExpr(3.4, 5.6, 7.4),
+        'line-opacity': 1,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // ember pulse on a passed stop (t goes 0 -> 1 over the pulse)
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.stopPulse)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.stopPulse,
+      type: 'circle',
+      source: RIDE_OVERLAY_IDS.stopPulse,
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-blur': 0.5,
+        'circle-radius': ['interpolate', ['linear'], ['get', 't'], 0, 8, 1, 30],
+        'circle-opacity': ['interpolate', ['linear'], ['get', 't'], 0, 0.7, 1, 0],
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // rider pulse ring (pulse goes 0 -> 1; negative = reduced motion, hidden)
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.riderPulse)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.riderPulse,
+      type: 'circle',
+      source: RIDE_OVERLAY_IDS.rider,
+      layout: { visibility: 'none' },
+      filter: ['all', ['==', ['get', 'kind'], 'rider'], ['>=', ['get', 'pulse'], 0]],
+      paint: {
+        'circle-color': COLORS.sky,
+        'circle-radius': ['interpolate', ['linear'], ['get', 'pulse'], 0, 7, 1, 26],
+        'circle-opacity': ['interpolate', ['linear'], ['get', 'pulse'], 0, 0.55, 1, 0],
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // rider dot: sky blue with a night outline
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.riderDot)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.riderDot,
+      type: 'circle',
+      source: RIDE_OVERLAY_IDS.rider,
+      filter: ['==', ['get', 'kind'], 'rider'],
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': COLORS.sky,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 5, 17, 7],
+        'circle-stroke-color': COLORS.night,
+        'circle-stroke-width': 2,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+}
+
+export function setRideOverlayVisible(map: maplibregl.Map, visible: boolean) {
+  setLayersVisible(map, Object.values(RIDE_OVERLAY_LAYERS), visible);
+}
+
+/** Hide the heaviest base layers while the camera is pitched, so angled view stays smooth. */
+export function setAngledBaseLayers(map: maplibregl.Map, angled: boolean) {
+  const v = angled ? 'none' : 'visible';
+  for (const id of HEAVY_BASE_LAYERS) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v);
+  }
+}
+
 export function setLayersVisible(map: maplibregl.Map, layerIds: readonly string[], visible: boolean) {
   const v = visible ? 'visible' : 'none';
   for (const id of layerIds) {

@@ -3,6 +3,12 @@ import type { AppPlan, GapSelection } from '../../data/api';
 import { selectRoute } from '../../data/api';
 import { formatClock, formatGap, formatMinutes } from '../../data/dhundh';
 import { lineLength } from '../../lib/geo';
+import type { RideSnapshot, RideStore } from '../../lib/rideStore';
+
+export interface RideLink {
+  active: boolean;
+  store: RideStore;
+}
 
 export function PhoneFrame({
   children,
@@ -58,10 +64,12 @@ export function RiderPhone({
   plan,
   gapSel,
   departureMin,
+  ride,
 }: {
   plan: AppPlan;
   gapSel: GapSelection;
   departureMin: number;
+  ride?: RideLink;
 }) {
   const sel = useMemo(() => selectRoute(plan, gapSel), [plan, gapSel]);
   const route = sel.route;
@@ -75,6 +83,25 @@ export function RiderPhone({
   const pctRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
+    if (ride?.active) {
+      const apply = (s: RideSnapshot) => {
+        const dist = s.nextStopDistM ?? 0;
+        if (distRef.current) distRef.current.textContent = String(dist);
+        if (stopRef.current) stopRef.current.textContent = s.arrived ? 'Arrived' : (s.nextStopName ?? 'No mapped stop ahead');
+        const pct = s.progress * 100;
+        if (barRef.current) barRef.current.style.width = `${pct}%`;
+        if (knobRef.current) knobRef.current.style.left = `calc(${pct}% - 6px)`;
+        if (remainingRef.current) remainingRef.current.textContent = `${formatMinutes(s.remainingMin)} left`;
+        if (pctRef.current) pctRef.current.textContent = String(Math.round(pct));
+        if (gapRef.current) {
+          if (s.arrived) gapRef.current.textContent = `Arrived · longest gap ${formatGap(s.longestGapM)}`;
+          else if (s.nextStopName !== null) gapRef.current.textContent = `Gap ahead: ${formatGap(s.gapAheadM)}`;
+          else gapRef.current.textContent = `No mapped stop ahead · ${formatGap(s.remainingM)} left`;
+        }
+      };
+      apply(ride.store.current);
+      return ride.store.subscribe(apply);
+    }
     const total = lineLength(route.geometry);
     if (total <= 0) return;
     const stops = [...route.stopsAlong].sort((a, b) => a.atM - b.atM);
@@ -113,7 +140,7 @@ export function RiderPhone({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [route]);
+  }, [route, ride?.active, ride?.store]);
 
   const arrival = departureMin + route.minutes;
 
@@ -178,11 +205,13 @@ export function CustomerPhone({
   gapSel,
   departureMin,
   onDeparture,
+  ride,
 }: {
   plan: AppPlan;
   gapSel: GapSelection;
   departureMin: number;
   onDeparture: (min: number) => void;
+  ride?: RideLink;
 }) {
   const sel = useMemo(() => selectRoute(plan, gapSel), [plan, gapSel]);
   const route = sel.route;
@@ -193,6 +222,21 @@ export function CustomerPhone({
   const hh = String(Math.floor(departureMin / 60) % 24).padStart(2, '0');
   const mm = String(departureMin % 60).padStart(2, '0');
 
+  const awayRef = useRef<HTMLSpanElement | null>(null);
+  const arrivalLiveRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (!ride?.active) return;
+    const apply = (s: RideSnapshot) => {
+      const away = s.arrived ? 0 : Math.max(0, Math.round(s.remainingMin));
+      if (awayRef.current) {
+        awayRef.current.textContent = s.arrived ? 'Rider has arrived' : `Rider is ${away} min away`;
+      }
+      if (arrivalLiveRef.current) arrivalLiveRef.current.textContent = `Arriving ${s.arrivalClock}`;
+    };
+    apply(ride.store.current);
+    return ride.store.subscribe(apply);
+  }, [ride?.active, ride?.store]);
+
   return (
     <PhoneFrame label="Customer view phone mock-up">
       <div className="flex h-full flex-col bg-night text-frost">
@@ -201,7 +245,7 @@ export function CustomerPhone({
           <div className="flex items-center justify-between">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Customer view</span>
             <span className="mono-label whitespace-nowrap rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-mist/75">
-              Live plan
+              {ride?.active ? 'Ride running' : 'Live plan'}
             </span>
           </div>
 
@@ -222,21 +266,42 @@ export function CustomerPhone({
             />
           </label>
 
-          <div className="mt-auto">
-            <div className="mono-label text-[12px] text-mist/75">Arriving</div>
-            <div className="mono-num mt-2 text-[4.2rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
-              {formatClock(arrival)}
+          {ride?.active ? (
+            <div className="mt-auto">
+              <div className="mono-label text-[12px] text-mist/75">Rider on the way</div>
+              <div className="mono-num mt-2 text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-frost">
+                <span ref={awayRef}>Rider is 0 min away</span>
+              </div>
+              <div className="mono-num mt-2 text-[1.35rem] leading-tight text-sky">
+                <span ref={arrivalLiveRef}>Arriving {formatClock(arrival)}</span>
+              </div>
+              <p className="mt-3 text-[15px] leading-snug text-frost">
+                {diffMin > 0 ? (
+                  <>
+                    <span className="mono-num text-sky">{diffLabel}</span> for a route with more places to stop.
+                  </>
+                ) : (
+                  <>Fastest route — the quickest way on the map.</>
+                )}
+              </p>
             </div>
-            <p className="mt-4 text-[15px] leading-snug text-frost">
-              {diffMin > 0 ? (
-                <>
-                  <span className="mono-num text-sky">{diffLabel}</span> for a route with more places to stop.
-                </>
-              ) : (
-                <>Fastest route — the quickest way on the map.</>
-              )}
-            </p>
-          </div>
+          ) : (
+            <div className="mt-auto">
+              <div className="mono-label text-[12px] text-mist/75">Arriving</div>
+              <div className="mono-num mt-2 text-[4.2rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
+                {formatClock(arrival)}
+              </div>
+              <p className="mt-4 text-[15px] leading-snug text-frost">
+                {diffMin > 0 ? (
+                  <>
+                    <span className="mono-num text-sky">{diffLabel}</span> for a route with more places to stop.
+                  </>
+                ) : (
+                  <>Fastest route — the quickest way on the map.</>
+                )}
+              </p>
+            </div>
+          )}
 
           <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-3">
             <div>

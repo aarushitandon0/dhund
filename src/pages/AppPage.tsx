@@ -19,6 +19,7 @@ import {
   type AppPlan,
   type CityInfo,
   type GapSelection,
+  type PlanRoute,
 } from '../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes, type LngLat } from '../data/dhundh';
 import { lineLength, pointAtDistance } from '../lib/geo';
@@ -27,21 +28,77 @@ import {
   COLORS,
   IDS,
   LAYERS,
+  RIDE_OVERLAY_IDS,
   addDhundhLayers,
+  addRideOverlayLayers,
+  emptyFC,
   fitToCoords,
   lineFC,
+  setAngledBaseLayers,
   setLayersVisible,
+  setRideOverlayVisible,
   stopsFC,
 } from '../lib/mapLayers';
 import { createBlindTileState, setBlindTilesVisible, syncBlindTiles } from '../lib/blindTiles';
+import {
+  bearingAt,
+  bearingBetween,
+  buildRideLine,
+  headlightCone,
+  pointAt,
+  round10,
+  sliceWithCum,
+  smoothAngle,
+  type RideLine,
+} from '../lib/ride';
+import { createRideStore, type RideSnapshot } from '../lib/rideStore';
 import PlannerPanel from './app/PlannerPanel';
 import { useTweenedDisplay, type PlannerDisplay } from './app/display';
 import { CustomerPhone, RiderPhone } from './app/PhoneViews';
 import BlindSpotsPanel from './app/BlindSpotsPanel';
+import MapControls, { type ViewMode } from './app/MapControls';
+import RideHud from './app/RideHud';
 import { labelForCoord, type FieldKey, type FieldValue } from './app/PlaceField';
 
 type Tab = 'planner' | 'rider' | 'customer' | 'blind';
 type SheetSnap = 'peek' | 'half' | 'full';
+
+interface RideStop {
+  atM: number;
+  name: string;
+  kind: string;
+}
+
+interface RideEngine {
+  active: boolean;
+  paused: boolean;
+  arrived: boolean;
+  /** Simulated seconds accumulated (already multiplied by playback speed). */
+  elapsed: number;
+  lastFrame: number;
+  route: PlanRoute;
+  line: RideLine;
+  avgMps: number;
+  stops: RideStop[];
+  passedIdx: number;
+  limitM: number;
+  heading: number;
+  camBearing: number;
+  camPitch: number;
+  follow: boolean;
+  speed: number;
+  introUntil: number;
+  camHoldUntil: number;
+  lastPos: LngLat;
+  lastS: number;
+  prevView: ViewMode;
+  pulseStop: { pos: LngLat; t0: number } | null;
+  toastName: string | null;
+  toastUntil: number;
+  lastHud: number;
+  lastLineUpdate: number;
+  lastAngled: boolean | null;
+}
 
 const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'planner', label: 'Planner', short: 'Planner' },
@@ -50,7 +107,7 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'blind', label: 'Blind spots', short: 'Blind spots' },
 ];
 
-const PEEK_H = 128;
+const PEEK_H = 204;
 
 function snapHeight(snap: SheetSnap, vh: number): number {
   if (snap === 'peek') return PEEK_H;
@@ -124,6 +181,19 @@ export default function AppPage() {
   const [panelW, setPanelW] = useState(380);
   const [departureMin, setDepartureMin] = useState(360); // 6:00 AM
 
+  // camera view (remembered for the page session only)
+  const [viewMode, setViewMode] = useState<ViewMode>('top');
+  const [tilt, setTilt] = useState(60);
+  const [fitNonce, setFitNonce] = useState(0);
+
+  // simulated ride lifecycle (high-frequency numbers live in rideStore)
+  const [rideActive, setRideActive] = useState(false);
+  const [ridePaused, setRidePaused] = useState(false);
+  const [rideArrived, setRideArrived] = useState(false);
+  const [rideFollow, setRideFollow] = useState(true);
+  const [rideSpeed, setRideSpeed] = useState(8);
+  const [rideLabel, setRideLabel] = useState('');
+
   const city = useMemo(() => cityList?.find((c) => c.id === cityId) ?? null, [cityList, cityId]);
 
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -152,6 +222,42 @@ export default function AppPage() {
     fastestGap: { marker: maplibregl.Marker; el: HTMLDivElement };
     dhundhGap: { marker: maplibregl.Marker; el: HTMLDivElement };
   } | null>(null);
+
+  // ---- ride + camera refs -------------------------------------------------
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
+  const departureMinRef = useRef(departureMin);
+  departureMinRef.current = departureMin;
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+  const tiltRef = useRef(tilt);
+  tiltRef.current = tilt;
+  const tabRef = useRef<Tab>(tab);
+  tabRef.current = tab;
+  const rideStoreRef = useRef<{ store: ReturnType<typeof createRideStore>['store']; set: (s: RideSnapshot) => void } | null>(
+    null,
+  );
+  if (!rideStoreRef.current) rideStoreRef.current = createRideStore();
+  const rideEngineRef = useRef<RideEngine | null>(null);
+  const rafRef = useRef(0);
+  const rideTickRef = useRef<(now: number) => void>(() => {});
+  const rideDragRef = useRef<() => void>(() => {});
+  const endRideRef = useRef<() => void>(() => {});
+  const viewKeyRef = useRef('');
+
+  const idleBearing = useMemo(() => {
+    if (pickup && drop) return bearingBetween(pickup.coord, drop.coord);
+    if (plan) {
+      const sel = selectRoute(plan, gapSel);
+      const g = sel.route.geometry;
+      if (g.length > 1) return bearingBetween(g[0], g[g.length - 1]);
+    }
+    return 0;
+  }, [pickup, drop, plan, gapSel]);
+  const idleBearingRef = useRef(idleBearing);
+  idleBearingRef.current = idleBearing;
 
   // ---- cities -------------------------------------------------------------
   useEffect(() => {
@@ -237,6 +343,355 @@ export default function AppPage() {
     };
   }, [loading]);
 
+  // ---- simulated ride engine ----------------------------------------------
+  const pushRideSnapshot = (eng: RideEngine, now: number, sRoute: number, progress: number) => {
+    const distanceM = Math.max(1, eng.route.distanceM);
+    const s = Math.max(0, Math.min(distanceM, sRoute));
+    const next = eng.stops[eng.passedIdx] ?? null;
+    const remaining = Math.max(0, distanceM - s);
+    const nextDist = next ? Math.max(0, next.atM - s) : null;
+    const gapAhead = next ? Math.max(0, next.atM - s) : remaining;
+    const arrived = eng.arrived;
+    const snap: RideSnapshot = {
+      nextStopDistM: nextDist !== null ? round10(nextDist) : null,
+      nextStopName: arrived ? null : next ? next.name : null,
+      nextStopKind: arrived ? null : next ? next.kind : null,
+      gapAheadM: round10(gapAhead),
+      limitM: eng.limitM,
+      remainingM: round10(remaining),
+      remainingMin: arrived ? 0 : Math.round(eng.route.minutes * (1 - progress)),
+      progress,
+      arrived,
+      toast: !arrived && eng.toastName && now < eng.toastUntil ? `Passed: ${eng.toastName}` : null,
+      totalMinutes: Math.round(eng.route.minutes),
+      longestGapM: eng.route.longestGapM,
+      arrivalClock: formatClock(departureMinRef.current + eng.route.minutes),
+    };
+    rideStoreRef.current?.set(snap);
+  };
+
+  const updateRideCamera = (eng: RideEngine, map: maplibregl.Map, pos: LngLat, dtMs: number, now: number) => {
+    if (!eng.follow || now < eng.introUntil || now < eng.camHoldUntil) return;
+    const angled = tabRef.current !== 'blind' && viewModeRef.current === 'angled';
+    const hideHeavy = angled && tiltRef.current > 25;
+    if (eng.lastAngled !== hideHeavy) {
+      eng.lastAngled = hideHeavy;
+      setAngledBaseLayers(map, hideHeavy);
+    }
+    const targetPitch = angled ? tiltRef.current : 0;
+    const targetBearing = angled ? eng.heading : 0;
+    const kPitch = 1 - Math.exp(-dtMs / 250);
+    const kBearing = 1 - Math.exp(-dtMs / 350);
+    eng.camPitch += (targetPitch - eng.camPitch) * kPitch;
+    eng.camBearing = smoothAngle(eng.camBearing, targetBearing, kBearing);
+    const h = map.getCanvas().clientHeight || 600;
+    const padTop = angled ? Math.round(h * 0.3) : 0;
+    map.jumpTo({
+      center: pos,
+      pitch: eng.camPitch,
+      bearing: eng.camBearing,
+      padding: { top: padTop, bottom: 0, left: 0, right: 0 },
+    });
+  };
+
+  const rideTick = (now: number) => {
+    const eng = rideEngineRef.current;
+    const map = mapRef.current;
+    if (!eng || !eng.active || !map) return;
+    const dtMs = Math.min(100, Math.max(0, now - eng.lastFrame));
+    eng.lastFrame = now;
+
+    if (!eng.paused && now >= eng.introUntil) {
+      eng.elapsed += (dtMs / 1000) * eng.speed;
+    }
+    const distanceM = Math.max(1, eng.route.distanceM);
+    const sRoute = Math.min(distanceM, eng.avgMps * eng.elapsed);
+    const progress = sRoute / distanceM;
+    const distLine = progress * eng.line.total;
+
+    // paused and not moving: keep the loop alive without touching the map
+    if (eng.paused && sRoute === eng.lastS && !eng.pulseStop) {
+      rafRef.current = requestAnimationFrame(rideTickRef.current);
+      return;
+    }
+    eng.lastS = sRoute;
+
+    const pos = pointAt(eng.line, distLine);
+    eng.lastPos = pos;
+    const rawHeading = bearingAt(eng.line, distLine);
+    if (dtMs > 0) eng.heading = smoothAngle(eng.heading, rawHeading, 1 - Math.exp(-dtMs / 220));
+
+    // stops passed along the route: ember pulse + 2 s toast
+    if (!eng.arrived) {
+      while (eng.passedIdx < eng.stops.length && sRoute >= eng.stops[eng.passedIdx].atM && sRoute > 1) {
+        const st = eng.stops[eng.passedIdx];
+        eng.passedIdx += 1;
+        const atLineM = (st.atM / distanceM) * eng.line.total;
+        eng.pulseStop = { pos: pointAt(eng.line, atLineM), t0: now };
+        eng.toastName = st.name;
+        eng.toastUntil = now + 2000;
+      }
+    }
+
+    // rider dot + pulse + headlight cone share one GeoJSON source (one setData per frame)
+    const riderSrc = map.getSource(RIDE_OVERLAY_IDS.rider) as maplibregl.GeoJSONSource | undefined;
+    const pulse = reducedRef.current ? -1 : (now % 1600) / 1600;
+    riderSrc?.setData({
+      type: 'FeatureCollection',
+      features: [
+        { type: 'Feature', properties: { kind: 'rider', pulse }, geometry: { type: 'Point', coordinates: pos } },
+        {
+          type: 'Feature',
+          properties: { kind: 'cone' },
+          geometry: { type: 'Polygon', coordinates: [headlightCone(pos, eng.heading)] },
+        },
+      ],
+    } as never);
+
+    // the travelled / remaining split only needs to refresh ~12 times a second
+    if (now - eng.lastLineUpdate >= 80 || progress >= 1) {
+      eng.lastLineUpdate = now;
+      const travSrc = map.getSource(RIDE_OVERLAY_IDS.travelled) as maplibregl.GeoJSONSource | undefined;
+      const remSrc = map.getSource(RIDE_OVERLAY_IDS.remaining) as maplibregl.GeoJSONSource | undefined;
+      travSrc?.setData(lineFC(sliceWithCum(eng.line, 0, distLine)) as never);
+      remSrc?.setData(lineFC(sliceWithCum(eng.line, distLine, eng.line.total)) as never);
+    }
+
+    const spSrc = map.getSource(RIDE_OVERLAY_IDS.stopPulse) as maplibregl.GeoJSONSource | undefined;
+    if (eng.pulseStop) {
+      const t = (now - eng.pulseStop.t0) / 900;
+      if (t >= 1) {
+        eng.pulseStop = null;
+        spSrc?.setData(emptyFC() as never);
+      } else {
+        spSrc?.setData({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: { t },
+              geometry: { type: 'Point', coordinates: eng.pulseStop.pos },
+            },
+          ],
+        } as never);
+      }
+    }
+
+    updateRideCamera(eng, map, pos, dtMs, now);
+
+    if (!eng.arrived && sRoute >= distanceM - 0.01) {
+      eng.arrived = true;
+      setRideArrived(true);
+      pushRideSnapshot(eng, now, distanceM, 1);
+      rafRef.current = 0;
+      return;
+    }
+
+    if (now - eng.lastHud >= 250) {
+      eng.lastHud = now;
+      pushRideSnapshot(eng, now, sRoute, progress);
+    }
+
+    rafRef.current = requestAnimationFrame(rideTickRef.current);
+  };
+  rideTickRef.current = rideTick;
+
+  const endRide = () => {
+    const eng = rideEngineRef.current;
+    const map = mapRef.current;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    const prevView = eng?.prevView ?? viewModeRef.current;
+    if (eng) eng.active = false;
+    rideEngineRef.current = null;
+    if (map) {
+      for (const id of Object.values(RIDE_OVERLAY_IDS)) {
+        (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(emptyFC() as never);
+      }
+      setRideOverlayVisible(map, false);
+      setAngledBaseLayers(map, false);
+    }
+    // make the idle camera effect skip this transition; the fit effect frames both routes
+    viewKeyRef.current = `${tabRef.current}|${prevView}|${tiltRef.current}`;
+    setRideActive(false);
+    setRidePaused(false);
+    setRideArrived(false);
+    setRideFollow(true);
+    setRideLabel('');
+    setViewMode(prevView);
+    viewModeRef.current = prevView;
+    if (isMobileRef.current) setSheet('half');
+    else setCollapsed(false);
+    setFitNonce((n) => n + 1);
+  };
+  endRideRef.current = endRide;
+
+  const startRide = () => {
+    const map = mapRef.current;
+    const p = planRef.current;
+    if (!map || !p) return;
+    const sel = selectRoute(p, gapSelRef.current);
+    if (sel.route.geometry.length < 2) return;
+    const line = buildRideLine(sel.route.geometry);
+    if (line.total <= 0) return;
+
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    const prevView = rideEngineRef.current?.prevView ?? viewModeRef.current;
+    const distanceM = Math.max(1, sel.route.distanceM);
+    const avgMps = distanceM / Math.max(1, sel.route.minutes * 60);
+    const stops: RideStop[] = [...sel.route.stopsAlong]
+      .sort((a, b) => a.atM - b.atM)
+      .map((s) => ({ atM: s.atM, name: s.name, kind: s.kind }));
+    const feasibleLimits = p.options.filter((o) => o.feasible).map((o) => o.limitM);
+    const limitM = sel.limitM ?? (feasibleLimits.length ? Math.min(...feasibleLimits) : sel.route.longestGapM);
+    const startPos = pointAt(line, 0);
+    const heading0 = bearingAt(line, 0);
+    const now = performance.now();
+    const reducedNow = reducedRef.current;
+    const dur = reducedNow ? 0 : 800;
+
+    const eng: RideEngine = {
+      active: true,
+      paused: false,
+      arrived: false,
+      elapsed: 0,
+      lastFrame: now,
+      route: sel.route,
+      line,
+      avgMps,
+      stops,
+      passedIdx: 0,
+      limitM,
+      heading: heading0,
+      camBearing: heading0,
+      camPitch: tiltRef.current,
+      follow: true,
+      speed: 8,
+      introUntil: now + dur,
+      camHoldUntil: 0,
+      lastPos: startPos,
+      lastS: -1,
+      prevView,
+      pulseStop: null,
+      toastName: null,
+      toastUntil: 0,
+      lastHud: 0,
+      lastLineUpdate: 0,
+      lastAngled: null,
+    };
+    rideEngineRef.current = eng;
+
+    // camera: fly to the start at zoom ~16.5, pitched along the heading
+    const h = map.getCanvas().clientHeight || 600;
+    const padTop = Math.round(h * 0.3);
+    const cam = {
+      center: startPos,
+      zoom: 16.5,
+      pitch: tiltRef.current,
+      bearing: heading0,
+      padding: { top: padTop, bottom: 0, left: 0, right: 0 },
+    };
+    if (dur > 0) map.easeTo({ ...cam, duration: dur });
+    else map.jumpTo(cam);
+    setAngledBaseLayers(map, tiltRef.current > 25);
+
+    // switch to Angled, collapse the panel to its rail / peek
+    setViewMode('angled');
+    viewModeRef.current = 'angled';
+    if (isMobileRef.current) setSheet('peek');
+    else setCollapsed(true);
+
+    addRideOverlayLayers(map);
+    setRideOverlayVisible(map, tabRef.current !== 'blind');
+
+    setRideActive(true);
+    setRidePaused(false);
+    setRideArrived(false);
+    setRideFollow(true);
+    setRideSpeed(8);
+    setRideLabel(
+      `Riding: ${sel.isFastest ? 'Fastest' : 'Dhundh'} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
+    );
+    pushRideSnapshot(eng, now, 0, 0);
+    rafRef.current = requestAnimationFrame(rideTickRef.current);
+  };
+
+  const togglePause = () => {
+    const eng = rideEngineRef.current;
+    if (!eng) return;
+    eng.paused = !eng.paused;
+    setRidePaused(eng.paused);
+  };
+
+  const changeSpeed = (s: number) => {
+    const eng = rideEngineRef.current;
+    if (eng) eng.speed = s;
+    setRideSpeed(s);
+  };
+
+  const recentreRide = () => {
+    const eng = rideEngineRef.current;
+    const map = mapRef.current;
+    if (!eng || !map) return;
+    eng.follow = true;
+    setRideFollow(true);
+    const angled = tabRef.current !== 'blind' && viewModeRef.current === 'angled';
+    const h = map.getCanvas().clientHeight || 600;
+    const padTop = angled ? Math.round(h * 0.3) : 0;
+    const pitch = angled ? tiltRef.current : 0;
+    const bearing = angled ? eng.heading : 0;
+    const cam = {
+      center: eng.lastPos,
+      zoom: 16.5,
+      pitch,
+      bearing,
+      padding: { top: padTop, bottom: 0, left: 0, right: 0 },
+    };
+    const dur = reducedRef.current ? 0 : 500;
+    if (dur > 0) map.easeTo({ ...cam, duration: dur });
+    else map.jumpTo(cam);
+    eng.camPitch = pitch;
+    eng.camBearing = bearing;
+    eng.camHoldUntil = performance.now() + dur;
+  };
+
+  const resetNorth = () => {
+    setViewMode('top');
+    viewModeRef.current = 'top';
+    const map = mapRef.current;
+    if (!map) return;
+    if (rideEngineRef.current?.active) return; // the ride loop eases to north-up
+    if (tabRef.current === 'blind') return;
+    setAngledBaseLayers(map, false);
+    map.easeTo({ pitch: 0, bearing: 0, duration: reduced ? 0 : 800 });
+  };
+
+  const overview = () => {
+    if (rideEngineRef.current?.active) {
+      recentreRide();
+      return;
+    }
+    setFitNonce((n) => n + 1);
+  };
+
+  rideDragRef.current = () => {
+    const eng = rideEngineRef.current;
+    if (eng && eng.active && eng.follow) {
+      eng.follow = false;
+      setRideFollow(false);
+    }
+  };
+
+  // changing the slider, city, pickup or drop mid-ride ends the ride first
+  useEffect(() => {
+    if (rideEngineRef.current?.active) endRideRef.current();
+  }, [gapSel, cityId, pickup, drop]);
+
   // ---- map ready, click-to-set, markers, labels ---------------------------
   clickHandlerRef.current = (ll: LngLat) => {
     const f = armedRef.current;
@@ -252,6 +707,7 @@ export default function AppPage() {
   const handleMapReady = useCallback((map: maplibregl.Map) => {
     mapRef.current = map;
     map.on('click', (e) => clickHandlerRef.current([e.lngLat.lng, e.lngLat.lat]));
+    map.on('dragstart', () => rideDragRef.current());
     setMapReady(true);
   }, []);
 
@@ -353,6 +809,7 @@ export default function AppPage() {
         { withBlind: false },
       );
     }
+    addRideOverlayLayers(map);
     const sel = selectRoute(plan, gapSel);
     const showDhundhGap = sel.route.longestGapM >= plan.fastest.longestGapM;
     (map.getSource(IDS.fastest) as maplibregl.GeoJSONSource).setData(lineFC(plan.fastest.geometry) as never);
@@ -368,7 +825,7 @@ export default function AppPage() {
   useEffect(() => {
     const fl = labelsRef.current;
     if (!fl) return;
-    const show = tab !== 'blind' && !!plan;
+    const show = tab !== 'blind' && !!plan && !rideActive;
     const set = (
       item: { marker: maplibregl.Marker; el: HTMLDivElement },
       text: string,
@@ -417,19 +874,21 @@ export default function AppPage() {
       sel.route.gapSegment.length > 1 ? midpoint(sel.route.gapSegment) : null,
       show && showDhundhGap,
     );
-  }, [plan, gapSel, tab, mapReady]);
+  }, [plan, gapSel, tab, mapReady, rideActive]);
 
-  // tab layer visibility
+  // tab + ride layer visibility
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const isBlind = tab === 'blind';
-    setLayersVisible(map, LAYERS.fastest, !isBlind);
-    setLayersVisible(map, LAYERS.fastestGap, !isBlind);
-    setLayersVisible(map, LAYERS.dhundh, !isBlind);
-    setLayersVisible(map, LAYERS.dhundhGap, !isBlind);
+    const staticRoutes = !isBlind && !rideActive;
+    setLayersVisible(map, LAYERS.fastest, staticRoutes);
+    setLayersVisible(map, LAYERS.fastestGap, staticRoutes);
+    setLayersVisible(map, LAYERS.dhundh, staticRoutes);
+    setLayersVisible(map, LAYERS.dhundhGap, staticRoutes);
     setLayersVisible(map, LAYERS.stops, !isBlind);
-  }, [tab, mapReady]);
+    setRideOverlayVisible(map, rideActive && !isBlind);
+  }, [tab, mapReady, rideActive]);
 
   // ---- blind-spot tiles: only the ones intersecting the viewport -----------
   useEffect(() => {
@@ -470,11 +929,17 @@ export default function AppPage() {
     return { top: 64, bottom: 64, left: (collapsed ? 56 : panelW) + 40, right: 40 };
   }, [isMobile, sheet, vh, collapsed, panelW]);
 
+  const setAngledBaseFor = (map: maplibregl.Map, angled: boolean) => {
+    setAngledBaseLayers(map, angled && tiltRef.current > 25);
+  };
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    if (rideEngineRef.current?.active) return;
     if (tab === 'blind') {
       if (!city) return;
+      setAngledBaseLayers(map, false);
       const [minLon, minLat, maxLon, maxLat] = city.bbox;
       fitToCoords(
         map,
@@ -483,7 +948,7 @@ export default function AppPage() {
           [maxLon, maxLat],
         ],
         padFor(),
-        { duration: reduced ? 0 : 600, maxZoom: 13.6 },
+        { duration: reduced ? 0 : 600, maxZoom: 13.6, pitch: 0, bearing: 0 },
       );
       return;
     }
@@ -492,10 +957,40 @@ export default function AppPage() {
     const sel = selectRoute(p, gapSelRef.current);
     const all = [...p.fastest.geometry, ...sel.route.geometry];
     if (all.length < 2) return;
-    fitToCoords(map, all, padFor(), { duration: reduced ? 0 : 500, maxZoom: 14.2 });
+    const angled = viewModeRef.current === 'angled';
+    setAngledBaseFor(map, angled);
+    fitToCoords(map, all, padFor(), {
+      duration: reduced ? 0 : 500,
+      maxZoom: 14.2,
+      pitch: angled ? tiltRef.current : 0,
+      bearing: angled ? idleBearingRef.current : 0,
+    });
     // only a new plan / tab / layout change moves the camera — never the slider
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, tab, mapReady, isMobile, panelW, sheet, collapsed, reduced, cityId]);
+  }, [plan, tab, mapReady, isMobile, panelW, sheet, collapsed, reduced, cityId, fitNonce]);
+
+  // idle camera: Top view / Angled and the tilt slider ease the camera (800 ms)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (rideEngineRef.current?.active) return;
+    const key = `${tab}|${viewMode}|${tilt}`;
+    const prevKey = viewKeyRef.current;
+    viewKeyRef.current = key;
+    if (!prevKey || prevKey === key) return;
+    const prevTab = prevKey.split('|')[0];
+    if (prevTab !== tab) return; // the fit effect frames tab changes
+    if (tab === 'blind') return;
+    const prevMode = prevKey.split('|')[1];
+    const angled = viewMode === 'angled';
+    const tiltOnly = prevMode === viewMode;
+    setAngledBaseFor(map, angled);
+    map.easeTo({
+      pitch: angled ? tilt : 0,
+      bearing: angled ? idleBearingRef.current : 0,
+      duration: reduced ? 0 : tiltOnly ? 250 : 800,
+    });
+  }, [viewMode, tilt, tab, mapReady, reduced]);
 
   // ---- layout: panel width, sheet height, map.resize() ---------------------
   useEffect(() => {
@@ -654,7 +1149,12 @@ export default function AppPage() {
       ) : tab === 'rider' ? (
         plan ? (
           <div className="flex flex-col items-center gap-4 py-1">
-            <RiderPhone plan={plan} gapSel={gapSel} departureMin={departureMin} />
+            <RiderPhone
+              plan={plan}
+              gapSel={gapSel}
+              departureMin={departureMin}
+              ride={{ active: rideActive, store: rideStoreRef.current.store }}
+            />
             <p className="text-center text-[15px] leading-relaxed text-mist/75">
               One-thumb view for the rider. The next mapped stop, the gap ahead and the distance update as the ride
               moves along the selected route.
@@ -671,6 +1171,7 @@ export default function AppPage() {
               gapSel={gapSel}
               departureMin={departureMin}
               onDeparture={setDepartureMin}
+              ride={{ active: rideActive, store: rideStoreRef.current.store }}
             />
             <p className="text-center text-[15px] leading-relaxed text-mist/75">
               The customer sees the arrival time for the selected route, and the difference against the fastest route.
@@ -831,6 +1332,54 @@ export default function AppPage() {
     </div>
   );
 
+  const canStartRide = Boolean(
+    plan && selForPeek && selForPeek.route.geometry.length > 1 && !loading && !error,
+  );
+  const plannedRideLabel = selForPeek
+    ? `Riding: ${selForPeek.isFastest ? 'Fastest' : 'Dhundh'} · ${selForPeek.route.distanceKm.toFixed(1)} km · ${formatMinutes(selForPeek.route.minutes)}`
+    : 'Riding: —';
+  const startFooter = (variant: 'panel' | 'sheet' | 'peek') => (
+    <div
+      className={
+        variant === 'panel'
+          ? 'flex-none border-t border-white/8 bg-night/95 px-6 py-4'
+          : variant === 'sheet'
+            ? 'flex-none border-t border-white/8 px-4 py-3'
+            : 'px-4 pb-3 pt-1'
+      }
+    >
+      {rideActive ? (
+        <>
+          <div className="mono-label mb-2 truncate text-[12px] text-mist/75">{rideLabel || plannedRideLabel}</div>
+          <button
+            type="button"
+            onClick={endRide}
+            className="w-full rounded-xl border border-gap/60 bg-gap/15 px-4 text-[15px] font-medium text-frost transition-colors duration-200 hover:bg-gap/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gap"
+            style={{ minHeight: 48 }}
+          >
+            End ride
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="mono-label mb-2 truncate text-[12px] text-mist/75">{plannedRideLabel}</div>
+          <span title={canStartRide ? undefined : 'Plan a trip first'} className="block">
+            <button
+              type="button"
+              onClick={startRide}
+              disabled={!canStartRide}
+              aria-disabled={!canStartRide}
+              className="w-full rounded-xl bg-sky px-4 text-[16px] font-medium text-night transition-colors duration-200 hover:bg-ice focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice disabled:cursor-not-allowed disabled:bg-sky/30 disabled:text-night/60"
+              style={{ minHeight: 48 }}
+            >
+              Start ride
+            </button>
+          </span>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="relative flex h-[100dvh] w-full overflow-hidden bg-night">
       {/* left panel on tablet/desktop */}
@@ -892,6 +1441,7 @@ export default function AppPage() {
               <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
                 {panelBody}
               </div>
+              {tab === 'planner' && startFooter('panel')}
             </div>
           )}
         </aside>
@@ -918,8 +1468,46 @@ export default function AppPage() {
             amber={fogOn}
             className="pointer-events-none absolute inset-0 z-10"
           />
-          <MapCredit className={`absolute right-3 z-20 ${isMobile ? 'top-3' : 'bottom-3'}`} />
-          {isMobile && (
+          {!isBlind && (
+            <div
+              className={`pointer-events-none absolute inset-x-0 z-20 flex flex-col items-end gap-2 p-3 md:items-center md:top-0 ${
+                isMobile && !rideActive ? 'top-28' : 'top-0'
+              }`}
+            >
+              {rideActive && (
+                <div className="pointer-events-auto w-full md:w-[min(560px,100%)]">
+                  <RideHud
+                    store={rideStoreRef.current.store}
+                    paused={ridePaused}
+                    speed={rideSpeed}
+                    follow={rideFollow}
+                    arrived={rideArrived}
+                    onPauseToggle={togglePause}
+                    onSpeed={changeSpeed}
+                    onRecentre={recentreRide}
+                    onEnd={endRide}
+                  />
+                </div>
+              )}
+              <div className="pointer-events-auto self-end md:absolute md:right-3 md:top-3">
+                <MapControls
+                  viewMode={viewMode}
+                  onViewMode={(v) => {
+                    setViewMode(v);
+                    viewModeRef.current = v;
+                  }}
+                  tilt={tilt}
+                  onTilt={setTilt}
+                  onResetNorth={resetNorth}
+                  onOverview={overview}
+                />
+              </div>
+            </div>
+          )}
+          {!rideActive && (
+            <MapCredit className={`absolute right-3 z-20 ${isMobile ? 'top-3' : 'bottom-3'}`} />
+          )}
+          {isMobile && !rideActive && (
             <div className="absolute left-3 right-3 top-12 z-20 rounded-lg border border-white/10 bg-night/80 px-3 py-1.5 text-[12px] leading-snug text-mist/80 backdrop-blur-sm">
               <span>Stops: {definitionLabel}</span>
               <span className="block text-mist/65">Map data © OpenStreetMap contributors</span>
@@ -961,9 +1549,14 @@ export default function AppPage() {
               <span className="h-1.5 w-12 rounded-full bg-mist/40" aria-hidden="true" />
             </button>
             {sheet === 'peek' ? (
-              peekSlider ?? (
-                <div className="px-4 pb-3 text-[14px] text-mist/70">Pick a pickup and a drop to plan.</div>
-              )
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {peekSlider ?? (
+                    <div className="px-4 pb-3 text-[14px] text-mist/70">Pick a pickup and a drop to plan.</div>
+                  )}
+                </div>
+                {tab !== 'blind' && startFooter('peek')}
+              </div>
             ) : (
               <>
                 <header className="flex items-center justify-between px-4 pb-2">
@@ -983,6 +1576,7 @@ export default function AppPage() {
                 <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
                   {panelBody}
                 </div>
+                {tab === 'planner' && startFooter('sheet')}
               </>
             )}
           </div>

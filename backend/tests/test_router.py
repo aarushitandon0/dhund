@@ -1,11 +1,13 @@
 """Tests on small hand-made graphs (no OSM data)."""
 
 import math
+import time
 
 import pytest
 
+import dhundh.router as router_mod
 from dhundh.graph import Graph, haversine_m
-from dhundh.router import fastest, gap_limited
+from dhundh.router import SearchTimeout, fastest, gap_limited
 from dhundh.score import longest_gap
 
 
@@ -201,3 +203,34 @@ def test_corridor_too_small_falls_back_to_no_corridor():
     res = gap_limited(0, 4, 700, g, corridor_km=0.001)
     assert res["path"] == plain["path"]
     assert res["corridor_used_km"] is None
+
+
+def test_corridor_too_small_without_no_corridor_fallback_returns_none():
+    g = make_graph()
+    attempts = []
+    res = gap_limited(0, 4, 700, g, corridor_km=0.001, allow_no_corridor=False, attempts=attempts)
+    assert res is None
+    assert attempts == [0.001, 0.002]
+
+
+def test_search_timeout_when_deadline_in_the_past():
+    # A 3,000-node chain: the gap-limited search pops more than 2,000 labels,
+    # so the deadline check fires.
+    n = 3000
+    nodes = [[28.60, 77.20 + i * 0.00001, 1 if i % 10 == 0 else 0, 0.0] for i in range(n)]
+    adj = [[[i + 1, 100.0, 10.0]] for i in range(n - 1)] + [[]]
+    g = Graph(nodes, adj)
+    g.reset = [bool(node[2]) for node in nodes]
+
+    with pytest.raises(SearchTimeout):
+        gap_limited(0, n - 1, 1000, g, deadline=time.monotonic() - 1.0)
+
+    # No deadline: the same search finishes normally.
+    res = gap_limited(0, n - 1, 1000, g)
+    assert res is not None
+    assert res["path"][0] == 0 and res["path"][-1] == n - 1
+
+    # A deadline far in the future also finishes normally.
+    res2 = gap_limited(0, n - 1, 1000, g, deadline=time.monotonic() + 60.0)
+    assert res2 is not None
+    assert res2["time_s"] == pytest.approx(res["time_s"])

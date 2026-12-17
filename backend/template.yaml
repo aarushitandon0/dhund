@@ -5,11 +5,8 @@ Description: Dhundh API (Lambda + HTTP API + S3 data bucket), region ap-southeas
 Parameters:
   ExtraOrigin:
     Type: String
-    Default: ""
-    Description: Optional extra CORS origin (for example the Amplify domain). Leave empty to skip it.
-
-Conditions:
-  HasExtraOrigin: !Not [!Equals [!Ref ExtraOrigin, ""]]
+    Default: "http://localhost:4173"
+    Description: Third allowed CORS origin (Vite preview port by default; set to the Amplify domain later).
 
 Resources:
   DataBucket:
@@ -28,19 +25,17 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
-        AllowOrigins: !If
-          - HasExtraOrigin
-          - - http://localhost:5173
-            - http://127.0.0.1:5173
-            - !Ref ExtraOrigin
-          - - http://localhost:5173
-            - http://127.0.0.1:5173
+        AllowOrigins:
+          - http://localhost:5173
+          - http://127.0.0.1:5173
+          - !Ref ExtraOrigin
         AllowMethods:
           - GET
           - POST
           - OPTIONS
         AllowHeaders:
           - content-type
+        MaxAge: 600
       DefaultRouteSettings:
         ThrottlingRateLimit: 5
         ThrottlingBurstLimit: 10

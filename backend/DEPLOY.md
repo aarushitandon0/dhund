@@ -5,7 +5,7 @@ Resources are created only through `backend/template.yaml`:
 
 - S3 bucket `dhundh-data-<account-id>-ap-southeast-2` (city data; all public access blocked, versioning off)
 - Lambda function `dhundh-api` (python3.12, arm64, 2048 MB, 29 s timeout, env `DATA_BUCKET`, read-only on the bucket)
-- HTTP API `DhundhApi` with CORS (localhost:5173, 127.0.0.1:5173, plus optional `ExtraOrigin`; GET, POST, OPTIONS; `content-type`)
+- HTTP API `DhundhApi` with CORS (origins `http://localhost:5173`, `http://127.0.0.1:5173` and the `ExtraOrigin` parameter, default `http://localhost:4173`; methods GET, POST, OPTIONS; header `content-type`; max age 600)
 - Log group `/aws/lambda/dhundh-api` with 14-day retention
 
 ## Prerequisites
@@ -49,11 +49,40 @@ aws cloudformation describe-stacks --stack-name dhundh --region ap-southeast-2 \
 ```bash
 sam deploy --template-file backend/template.yaml --stack-name dhundh --region ap-southeast-2 \
   --resolve-s3 --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
-  --parameter-overrides ExtraOrigin=https://<your-amplify-domain>
+  --parameter-overrides ExtraOrigin=https://<domain>
 ```
 
-`ExtraOrigin` defaults to empty; when set, it is added to the HTTP API's allowed CORS origins.
-Passing an empty value again removes it.
+`ExtraOrigin` defaults to `http://localhost:4173` (the Vite preview port) and is always the
+third allowed CORS origin, next to `http://localhost:5173` and `http://127.0.0.1:5173`.
+Setting it to the Amplify domain replaces the preview origin with that domain.
+
+The template must keep `CorsConfiguration` free of `Fn::If`/conditions: SAM does not translate
+an intrinsic function inside `AllowOrigins` into the HTTP API's CORS configuration and silently
+leaves CORS off (`aws apigatewayv2 get-api --api-id <id>` shows `CorsConfiguration: null`).
+After deploying, check it is applied:
+
+```bash
+aws apigatewayv2 get-api --api-id <api-id> --region ap-southeast-2 --query CorsConfiguration
+```
+
+Note: CloudFormation keeps a stack's existing parameter value on update when the parameter is
+not passed. A stack created when `ExtraOrigin` defaulted to `""` still holds `""`, and API
+Gateway rejects it ("Invalid format for origin"). Pass the override once to move it:
+
+```bash
+sam deploy ... --parameter-overrides ExtraOrigin=http://localhost:4173
+```
+
+CORS preflight: HTTP APIs only allow proxy integrations, so an `OPTIONS` request reaches the
+Lambda through the `ANY /{proxy+}` route. The handler answers `OPTIONS` with 204 and no body
+and adds no CORS headers; API Gateway adds the `access-control-*` headers from
+`CorsConfiguration`. Check it with:
+
+```bash
+curl -s -o /dev/null -D - -X OPTIONS "$API/plan" \
+  -H "Origin: http://localhost:5173" -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: content-type" | grep -iE "^HTTP|^access-control"
+```
 
 ## Read the logs
 

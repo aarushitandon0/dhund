@@ -152,9 +152,9 @@ def test_early_stop_matches_running_every_limit(monkeypatch):
     calls = []
     real_gap_limited = plan_mod.gap_limited
 
-    def recording_gap_limited(s, t, L, graph, corridor_km=None):
+    def recording_gap_limited(s, t, L, graph, corridor_km=None, **kwargs):
         calls.append(L)
-        return real_gap_limited(s, t, L, graph, corridor_km=corridor_km)
+        return real_gap_limited(s, t, L, graph, corridor_km=corridor_km, **kwargs)
 
     monkeypatch.setattr(plan_mod, "gap_limited", recording_gap_limited)
     res = plan(g, meta, reset, PICKUP, DROP, limits=limits)
@@ -256,6 +256,160 @@ def test_geometry_and_gap_segment_shape():
     assert seg["end_m"] == 1200
     assert len(seg["geometry"]) >= 2
     assert res["corridor_km_used"] in (2, 4, None)
+
+
+def test_tiny_time_budget_returns_partial():
+    g = make_graph()
+    meta = make_meta(g)
+    reset = reset_set_B(g)
+    limits = [1200, 1000, 700, 400, 200]
+    res = plan(g, meta, reset, PICKUP, DROP, limits=limits, time_budget_s=-1.0)
+
+    assert res["partial"] is True
+    # The fastest route is computed before the budget starts.
+    assert res["fastest"]["minutes"] == pytest.approx(2.0)
+    by_limit = {o["limit_m"]: o for o in res["options"]}
+    # 1200 reuses the fastest path (no search needed), so it is still answered.
+    assert by_limit[1200]["feasible"] is True
+    assert by_limit[1200]["minutes"] == 2.0
+    for L in (1000, 700, 400, 200):
+        opt = by_limit[L]
+        assert opt["feasible"] is None, f"limit {L}"
+        assert opt["reason"] == "time_budget", f"limit {L}"
+        for k in ("minutes", "extra_minutes", "distance_m", "longest_gap_m",
+                  "geometry", "gap_segment", "stops_along", "corridor_used_km"):
+            assert opt[k] is None, f"limit {L} field {k}"
+
+
+def test_normal_plan_is_not_partial():
+    g = make_graph()
+    meta = make_meta(g)
+    reset = reset_set_B(g)
+    res = plan(g, meta, reset, PICKUP, DROP, limits=[1200, 1000, 400])
+    assert res["partial"] is False
+    assert res["options"][0]["reason"] is None
+    assert res["options"][2]["feasible"] is False
+    assert res["options"][2]["reason"] == "none_near_direct_route"
+
+
+def test_impossible_limit_never_runs_a_no_corridor_search(monkeypatch):
+    import dhundh.router as router_mod
+
+    g = make_graph()
+    meta = make_meta(g)
+    reset = reset_set_B(g)
+
+    no_corridor_calls = []
+    real_once = router_mod._gap_limited_once
+
+    def recording_once(s, t, L, graph, inside, deadline=None):
+        if inside is None:
+            no_corridor_calls.append(L)
+        return real_once(s, t, L, graph, inside, deadline=deadline)
+
+    monkeypatch.setattr(router_mod, "_gap_limited_once", recording_once)
+    res = plan(g, meta, reset, PICKUP, DROP, limits=[1200, 1000, 400, 200])
+
+    by_limit = {o["limit_m"]: o for o in res["options"]}
+    assert by_limit[1000]["feasible"] is True
+    assert by_limit[400]["feasible"] is False
+    assert by_limit[400]["reason"] == "none_near_direct_route"
+    # A stricter limit after an infeasible one is infeasible with the same reason.
+    assert by_limit[200]["feasible"] is False
+    assert by_limit[200]["reason"] == "none_near_direct_route"
+    # No search ever ran without a corridor.
+    assert no_corridor_calls == []
+    assert res["partial"] is False
+
+
+def test_same_answers_as_before_the_4km_cap_on_real_cities():
+    """Session 2 answers on real city data must not change where they were feasible.
+
+    Expected values were measured with the code before the 4 km corridor cap and
+    the time budget. Minutes must agree within 0.1, longest gaps within 5 m, and
+    limits that were infeasible must still be infeasible.
+    """
+    import json
+    import os
+
+    from dhundh.graph import load_graph
+
+    data_root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+    if not os.path.exists(os.path.join(data_root, "delhi_full", "graph.json.gz")):
+        pytest.skip("city data not present")
+
+    # (city, pickup, drop, straight_line_m, expected) where expected maps
+    # limit_m -> (feasible, minutes, longest_gap_m).
+    cases = [
+        (
+            "lucknow", "Hazratganj", "Mahanagar", 3774,
+            {3000: (True, 8.4, 2811), 2500: (True, 9.0, 2209), 2000: (True, 9.6, 1962),
+             1500: (True, 13.1, 1223), 1200: (True, 14.2, 1119), 1000: (True, 14.2, 958),
+             800: (False, None, None)},
+        ),
+        (
+            "lucknow", "Hazratganj", "Gomti Nagar (near Lohia Park)", 4007,
+            {3000: (True, 10.3, 1568), 2500: (True, 10.3, 1568), 2000: (True, 10.3, 1568),
+             1500: (True, 27.4, 1223), 1200: (True, 28.5, 1119), 1000: (True, 32.8, 958),
+             800: (False, None, None)},
+        ),
+        (
+            "delhi", "Karol Bagh", "Connaught Place", 3367,
+            {3000: (True, 10.2, 938), 2500: (True, 10.2, 938), 2000: (True, 10.2, 938),
+             1500: (True, 10.2, 938), 1200: (True, 10.2, 938), 1000: (True, 10.2, 938),
+             800: (True, 11.7, 621)},
+        ),
+        (
+            "delhi", "Paharganj", "India Gate", 3761,
+            {3000: (True, 9.5, 2380), 2500: (True, 9.5, 2380), 2000: (True, 9.6, 1839),
+             1500: (False, None, None), 1200: (False, None, None), 1000: (False, None, None),
+             800: (False, None, None)},
+        ),
+    ]
+
+    loaded = {}
+    for city, pickup_name, drop_name, straight_m, expected in cases:
+        if city not in loaded:
+            d = os.path.join(data_root, f"{city}_full")
+            with open(os.path.join(d, "meta.json"), encoding="utf-8") as fh:
+                meta = json.load(fh)
+            meta["definition"] = "B"
+            with open(os.path.join(d, "stops.geojson"), encoding="utf-8") as fh:
+                doc = json.load(fh)
+            stops = []
+            for feat in doc.get("features", []):
+                lon, lat = feat["geometry"]["coordinates"][:2]
+                props = feat.get("properties", {})
+                kind = props.get("type")
+                stops.append({
+                    "lat": float(lat), "lon": float(lon),
+                    "name": props.get("name") or "Unnamed", "kind": kind,
+                    "hours_confirmed": kind == "hospital" or props.get("opening_hours") == "24/7",
+                    "counts_B": bool(props.get("counts_B", props.get("counts"))),
+                })
+            meta["stops"] = [s for s in stops if s["counts_B"]]
+            with open(os.path.join(d, "reset_B.json"), encoding="utf-8") as fh:
+                resets = json.load(fh)["reset_nodes"]
+            loaded[city] = (load_graph(os.path.join(d, "graph.json.gz")), meta, resets)
+        graph, meta, resets = loaded[city]
+        presets = {p["name"]: p for p in meta["presets"]}
+        pickup = {"lat": presets[pickup_name]["lat"], "lon": presets[pickup_name]["lon"]}
+        drop = {"lat": presets[drop_name]["lat"], "lon": presets[drop_name]["lon"]}
+        res = plan(graph, meta, resets, pickup, drop)
+
+        assert res["straight_line_m"] == straight_m, f"{city} {pickup_name}->{drop_name}"
+        assert res["partial"] is False
+        by_limit = {o["limit_m"]: o for o in res["options"]}
+        for L, (was_feasible, minutes, gap_m) in expected.items():
+            opt = by_limit[L]
+            label = f"{city} {pickup_name}->{drop_name} limit {L}"
+            if was_feasible:
+                assert opt["feasible"] is True, label
+                assert opt["minutes"] == pytest.approx(minutes, abs=0.1), label
+                assert opt["longest_gap_m"] == pytest.approx(gap_m, abs=5), label
+            else:
+                assert opt["feasible"] is False, label
+                assert opt["reason"] == "none_near_direct_route", label
 
 
 def test_reset_set_changes_gap():

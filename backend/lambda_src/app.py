@@ -240,6 +240,11 @@ def handler(event, context):
     raw_path = event.get("rawPath") or event.get("path") or "/"
     method = ((event.get("requestContext") or {}).get("http") or {}).get("method") or event.get("httpMethod") or "GET"
     method = method.upper()
+    if method == "OPTIONS":
+        # CORS preflight. API Gateway adds the access-control-* headers from the
+        # HTTP API's CorsConfiguration; the handler returns no body and no headers.
+        # (HTTP APIs only allow proxy integrations, so preflight reaches the Lambda.)
+        return {"statusCode": 204, "headers": {}, "body": ""}
     try:
         if raw_path == "/health" and method == "GET":
             return _json(

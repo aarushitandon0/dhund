@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import time as _time
 
 from .graph import get_graph, haversine_m
 from .score import longest_gap
@@ -12,6 +13,11 @@ from .score import longest_gap
 LIMITS = [3000, 2500, 2000, 1500, 1200, 1000, 800]
 
 GAP_ROUND_M = 10.0  # round gap up to the nearest 10 m when checking dominance
+DEADLINE_CHECK_POPS = 2000  # how often the gap-limited search checks its deadline
+
+
+class SearchTimeout(Exception):
+    """Raised by the gap-limited search when its deadline passes."""
 
 
 def _round_up_gap(gap):
@@ -102,7 +108,7 @@ def fastest(s, t, g=None, corridor_km=None):
     return None
 
 
-def _gap_limited_once(s, t, L, g, inside):
+def _gap_limited_once(s, t, L, g, inside, deadline=None):
     adj = g.adj
     reset = g.reset
     n = len(g.nodes)
@@ -131,8 +137,12 @@ def _gap_limited_once(s, t, L, g, inside):
     # start: (0, 0) at s, because the pickup counts as a place to start from
     push(0.0, 0.0, s, -1, 0.0)
     settled = [None] * n  # node -> list of non-dominated (time, gap_rounded)
+    pops = 0
 
     while heap:
+        pops += 1
+        if deadline is not None and pops % DEADLINE_CHECK_POPS == 0 and _time.monotonic() > deadline:
+            raise SearchTimeout("gap-limited search ran past its deadline")
         tm, gap, idx = heapq.heappop(heap)
         v = rec_node[idx]
         gq = _round_up_gap(gap)
@@ -183,24 +193,31 @@ def _gap_limited_once(s, t, L, g, inside):
     return None
 
 
-def gap_limited(s, t, L, g=None, corridor_km=None):
+def gap_limited(s, t, L, g=None, corridor_km=None, deadline=None, allow_no_corridor=True, attempts=None):
     """Quickest path that never travels more than L metres without passing a reset node.
 
     Label-setting search over (time, gap) labels, with Pareto dominance.
     Returns {path, time_s, length_m, corridor_used_km} or None if no route meets
     the limit. With corridor_km, only nodes inside the straight-line corridor
     around s-t are expanded; if no route is found the corridor is doubled once,
-    then dropped.
+    then dropped (dropping is skipped when allow_no_corridor is False).
+    With a deadline (a time.monotonic() value), the search checks it every
+    DEADLINE_CHECK_POPS label pops and raises SearchTimeout when it has passed.
+    If a list is passed as `attempts`, each corridor tried is appended to it.
     """
     if g is None:
         g = get_graph()
-    attempts = [corridor_km, corridor_km * 2.0 if corridor_km is not None else None, None]
+    attempts_list = [corridor_km, corridor_km * 2.0 if corridor_km is not None else None]
+    if allow_no_corridor:
+        attempts_list.append(None)
     tried = []
-    for c in attempts:
+    for c in attempts_list:
         if c in tried:
             continue
         tried.append(c)
-        res = _gap_limited_once(s, t, L, g, _corridor_checker(g, s, t, c))
+        if attempts is not None:
+            attempts.append(c)
+        res = _gap_limited_once(s, t, L, g, _corridor_checker(g, s, t, c), deadline=deadline)
         if res is not None:
             res["corridor_used_km"] = c
             return res

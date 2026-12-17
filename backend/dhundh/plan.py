@@ -2,7 +2,11 @@
 
 `plan(graph, meta, reset_set, pickup, drop)` snaps the two points, runs the fastest
 route and the gap-limited routes (large limit to small, stopping early at the first
-infeasible limit), and returns a JSON-ready dict.
+infeasible limit), and returns a JSON-ready dict. Gap-limited options only search
+within 4 km of the straight line between pickup and drop; if nothing is found there
+the limit is infeasible with reason "none_near_direct_route". All options share one
+time budget; when it runs out the rest come back with feasible: null and reason
+"time_budget", and the response has partial: true.
 
 Every route's longest gap is measured with the router's own node-based gap: walk the
 node path, add the edge lengths, reset the running gap to 0 at every reset node (the
@@ -18,18 +22,23 @@ chosen definition, each a dict with lat, lon, name, kind ("hospital", "fuel" or
 from __future__ import annotations
 
 import math
+import time
 
 from .graph import haversine_m
-from .router import LIMITS, fastest, gap_limited
+from .router import LIMITS, SearchTimeout, fastest, gap_limited
 from .score import StopIndex, sample_polyline
 
-CORRIDOR_KM = 2.0  # the router doubles it to 4 km, then drops it, when needed
+CORRIDOR_KM = 2.0  # the router doubles it to 4 km; the fastest route then drops it, options do not
 SNAP_M = 300.0
 STOPS_ALONG_M = 100.0
 STOPS_UNION_M = 150.0
 SIMPLIFY_M = 5.0
 SAMPLE_STEP_M = 10.0
 DEFAULT_MAX_TRIP_M = 8000.0
+TIME_BUDGET_S = 12.0  # total budget for all gap-limited options together
+
+REASON_NONE_NEAR = "none_near_direct_route"  # no route within 4 km of the straight line
+REASON_TIME_BUDGET = "time_budget"  # the options' time budget ran out before this limit
 
 
 class PlanError(Exception):
@@ -273,8 +282,23 @@ def _corridor_out(c):
     return int(c) if float(c).is_integer() else c
 
 
-def plan(graph, meta, reset_set, pickup, drop, limits=LIMITS, max_trip_m=DEFAULT_MAX_TRIP_M):
-    """Plan a trip. Returns a JSON-ready dict; raises a PlanError subclass on bad input."""
+def plan(
+    graph,
+    meta,
+    reset_set,
+    pickup,
+    drop,
+    limits=LIMITS,
+    max_trip_m=DEFAULT_MAX_TRIP_M,
+    time_budget_s=TIME_BUDGET_S,
+):
+    """Plan a trip. Returns a JSON-ready dict; raises a PlanError subclass on bad input.
+
+    The fastest route is computed first and is not limited by the budget. All
+    gap-limited options share one budget of time_budget_s seconds: when it runs
+    out, the remaining limits come back with feasible: null and
+    reason: "time_budget", and the response has partial: true.
+    """
     limits = list(limits)
     pickup_pt = _parse_point(pickup, "pickup")
     drop_pt = _parse_point(drop, "drop")
@@ -336,19 +360,36 @@ def plan(graph, meta, reset_set, pickup, drop, limits=LIMITS, max_trip_m=DEFAULT
         prev_fields = fast_fields
         routes_for_stops = [fast_fields["_latlon"]]
         dead = False
+        deadline = time.monotonic() + time_budget_s
+        timed_out = False
 
         for L in limits:
             if dead:
-                options.append(_infeasible_option(L))
+                options.append(_infeasible_option(L, REASON_NONE_NEAR))
+                continue
+            if timed_out:
+                options.append(_pending_option(L, REASON_TIME_BUDGET))
                 continue
             if prev_gap["longest_gap_m"] <= L:
                 fields = prev_fields
             else:
-                res = gap_limited(s, t, L, graph, corridor_km=CORRIDOR_KM)
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    options.append(_pending_option(L, REASON_TIME_BUDGET))
+                    continue
+                try:
+                    # Options only look within 4 km of the straight line; never the whole city.
+                    res = gap_limited(
+                        s, t, L, graph, corridor_km=CORRIDOR_KM, deadline=deadline, allow_no_corridor=False
+                    )
+                except SearchTimeout:
+                    timed_out = True
+                    options.append(_pending_option(L, REASON_TIME_BUDGET))
+                    continue
                 if res is None:
                     # A stricter limit cannot be feasible when this one is not.
                     dead = True
-                    options.append(_infeasible_option(L))
+                    options.append(_infeasible_option(L, REASON_NONE_NEAR))
                     continue
                 gap = node_gap(res["path"], graph, reset)
                 fields = route_fields(
@@ -362,6 +403,7 @@ def plan(graph, meta, reset_set, pickup, drop, limits=LIMITS, max_trip_m=DEFAULT
                 {
                     "limit_m": L,
                     "feasible": True,
+                    "reason": None,
                     "minutes": minutes,
                     "extra_minutes": round(minutes - fast_minutes, 1),
                     "distance_m": fields["distance_m"],
@@ -402,13 +444,15 @@ def plan(graph, meta, reset_set, pickup, drop, limits=LIMITS, max_trip_m=DEFAULT
         "options": options,
         "stops": stops_out,
         "corridor_km_used": _corridor_out(fast_fields["_corridor"]),
+        "partial": timed_out,
     }
 
 
-def _infeasible_option(L):
+def _infeasible_option(L, reason):
     return {
         "limit_m": L,
         "feasible": False,
+        "reason": reason,
         "minutes": None,
         "extra_minutes": None,
         "distance_m": None,
@@ -418,3 +462,10 @@ def _infeasible_option(L):
         "stops_along": None,
         "corridor_used_km": None,
     }
+
+
+def _pending_option(L, reason):
+    """An option the time budget did not reach: feasibility is unknown."""
+    option = _infeasible_option(L, reason)
+    option["feasible"] = None
+    return option

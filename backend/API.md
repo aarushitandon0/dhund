@@ -2,8 +2,10 @@
 
 Base URL: `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
 HTTP API (payload format 2.0). Responses are JSON with `Content-Type: application/json`.
-CORS headers are added by API Gateway (origins `http://localhost:5173`, `http://127.0.0.1:5173`,
-plus the optional `ExtraOrigin` stack parameter; methods `GET, POST, OPTIONS`; header `content-type`).
+CORS headers are added by API Gateway (origins `http://localhost:5173`, `http://127.0.0.1:5173`
+and the `ExtraOrigin` stack parameter, default `http://localhost:4173`; methods `GET, POST, OPTIONS`;
+header `content-type`; preflight cache 600 s). `OPTIONS` on any path returns `204` with an empty
+body; the `access-control-*` headers on it and on every response come from API Gateway.
 The default stage is throttled to 5 requests per second, burst 10. No API key is needed.
 
 ## Definitions
@@ -16,6 +18,14 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 - Every route's longest gap is measured with the router's node-based gap: the length of the
   longest stretch of the route between two mapped places to stop (the pickup counts as a place
   to start from). A Dhundh route never shows a gap above its limit.
+- **Gap-limited options only search within 4 km of the straight line** between pickup and drop
+  (a 2 km corridor around the straight line first, then 4 km; never the whole city). The
+  `fastest` route keeps the full fallback and always gets a route. Infeasible means: **no route
+  meets this limit within 4 km of the straight line between pickup and drop, on the mapped data.**
+- **Time budget:** all gap-limited options together get 12 seconds. The `fastest` route is
+  computed before the budget starts and does not count toward it. When the budget runs out, the
+  remaining limits come back with `feasible: null` and `reason: "time_budget"`, and the response
+  has `"partial": true`; options already computed are returned as normal.
 - Route geometry is a list of `[lon, lat]` pairs, simplified to about 5 m, rounded to 5 decimals.
 
 ## `GET /health`
@@ -88,15 +98,16 @@ Response 200:
                "gap_segment": { "start_m": 0, "end_m": 2800, "geometry": [[lon, lat], ...] },
                "stops_along": [ { "at_m": 930, "name": "...", "kind": "hospital", "hours_confirmed": true } ] },
   "options": [
-    { "limit_m": 3000, "feasible": true, "minutes": 8.4, "extra_minutes": 0.0, "distance_m": 4439,
-      "longest_gap_m": 2800, "geometry": [...], "gap_segment": {...}, "stops_along": [...],
-      "corridor_used_km": 2 },
-    { "limit_m": 800, "feasible": false, "minutes": null, "extra_minutes": null, "distance_m": null,
-      "longest_gap_m": null, "geometry": null, "gap_segment": null, "stops_along": null,
-      "corridor_used_km": null }
+    { "limit_m": 3000, "feasible": true, "reason": null, "minutes": 8.4, "extra_minutes": 0.0,
+      "distance_m": 4439, "longest_gap_m": 2800, "geometry": [...], "gap_segment": {...},
+      "stops_along": [...], "corridor_used_km": 2 },
+    { "limit_m": 800, "feasible": false, "reason": "none_near_direct_route", "minutes": null,
+      "extra_minutes": null, "distance_m": null, "longest_gap_m": null, "geometry": null,
+      "gap_segment": null, "stops_along": null, "corridor_used_km": null }
   ],
   "stops": [ { "lat": .., "lon": .., "kind": "fuel", "name": "...", "hours_confirmed": false } ],
   "corridor_km_used": 2,
+  "partial": false,
   "computed_ms": 640,
   "cold_start": false
 }
@@ -109,8 +120,18 @@ Fields:
 - `fastest`: the quickest route (no gap limit). `minutes` rounded to 0.1; `distance_m`,
   `longest_gap_m`, `start_m`, `end_m`, `at_m` rounded to the nearest metre.
 - `options`: one entry per limit in `limits_m`, in the same order. `extra_minutes` is
-  `minutes - fastest.minutes` rounded to 0.1. Once a limit has no feasible route, that limit
-  and every smaller one are `feasible: false` with every other field `null`.
+  `minutes - fastest.minutes` rounded to 0.1. Once a limit has no feasible route within 4 km
+  of the straight line, that limit and every smaller one are `feasible: false` with
+  `reason: "none_near_direct_route"` and every other field `null`.
+- `reason`: `null` when `feasible` is `true`; `"none_near_direct_route"` when `feasible` is
+  `false` (no route meets this limit within 4 km of the straight line between pickup and drop,
+  on the mapped data); `"time_budget"` when `feasible` is `null` (the 12 s budget for the
+  options ran out before this limit was searched).
+- `feasible`: `true`, `false`, or `null`. `null` means the time budget ran out before this
+  limit was searched; all other fields of that option are `null`. Treat it as "not computed",
+  not as infeasible.
+- `partial`: `true` when the time budget ran out and one or more options are `feasible: null`;
+  otherwise `false`.
 - `geometry`: `[[lon, lat], ...]`, simplified to about 5 m, 5 decimals.
 - `gap_segment`: the longest-gap stretch of the route as a polyline, with its start and end
   distance along the route in metres.
@@ -121,7 +142,9 @@ Fields:
 - `corridor_km_used`: the straight-line corridor around pickup-drop that the fastest route
   used: `2` (2 km), `4` (the router doubled it) or `null` (no corridor). Each feasible option
   also carries its own `corridor_used_km` (the corridor the route it returned actually used;
-  when it reuses an earlier route it reports that route's corridor).
+  when it reuses an earlier route it reports that route's corridor). An option's own search
+  only tries 2 km then 4 km, so `null` on an option only happens when it reuses a `fastest`
+  route that itself fell back to no corridor.
 - `computed_ms`: time spent planning the request in milliseconds (not data loading).
 - `cold_start`: `true` on the first request for that city handled by this Lambda execution
   environment (includes loading the city data into `/tmp/<city>/`).

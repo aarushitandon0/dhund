@@ -1,0 +1,207 @@
+"""Dhundh router: fastest search, gap-limited search and trade-off curve. Standard library only."""
+
+from __future__ import annotations
+
+import heapq
+import math
+
+from .graph import get_graph
+from .score import longest_gap
+
+# Gap limits in metres, tried in this order by tradeoff().
+LIMITS = [2000, 1500, 1200, 1000, 800, 600, 500, 400, 300]
+
+GAP_ROUND_M = 10.0  # round gap up to the nearest 10 m when checking dominance
+
+
+def _round_up_gap(gap):
+    return math.ceil(gap / GAP_ROUND_M) * GAP_ROUND_M
+
+
+def _rebuild(prev_node, prev_edge_len, t):
+    path = []
+    v = t
+    while v != -1:
+        path.append(v)
+        v = prev_node[v]
+    path.reverse()
+    length = 0.0
+    for v in path[1:]:
+        length += prev_edge_len[v]
+    return path, length
+
+
+def fastest(s, t, g=None):
+    """Plain Dijkstra on time. Returns {path, time_s, length_m} or None."""
+    if g is None:
+        g = get_graph()
+    adj = g.adj
+    n = len(g.nodes)
+    dist = [math.inf] * n
+    prev = [-1] * n
+    edge_len = [0.0] * n
+    dist[s] = 0.0
+    heap = [(0.0, s)]
+    while heap:
+        tm, v = heapq.heappop(heap)
+        if tm > dist[v]:
+            continue
+        if v == t:
+            path, length = _rebuild(prev, edge_len, t)
+            return {"path": path, "time_s": tm, "length_m": length}
+        for w, length, time in adj[v]:
+            nt = tm + time
+            if nt < dist[w]:
+                dist[w] = nt
+                prev[w] = v
+                edge_len[w] = length
+                heapq.heappush(heap, (nt, w))
+    return None
+
+
+def gap_limited(s, t, L, g=None):
+    """Quickest path that never travels more than L metres without passing a reset node.
+
+    Label-setting search over (time, gap) labels, with Pareto dominance.
+    Returns {path, time_s, length_m} or None if no route meets the limit.
+    """
+    if g is None:
+        g = get_graph()
+    adj = g.adj
+    reset = g.reset
+    n = len(g.nodes)
+
+    if s == t:
+        return {"path": [s], "time_s": 0.0, "length_m": 0.0}
+
+    # Flat label records. Parent pointers are indexes into these lists.
+    rec_time = []
+    rec_gap = []
+    rec_node = []
+    rec_parent = []
+    rec_len = []  # total length from start to this label
+
+    heap = []
+
+    def push(tm, gap, v, parent, length):
+        idx = len(rec_node)
+        rec_time.append(tm)
+        rec_gap.append(gap)
+        rec_node.append(v)
+        rec_parent.append(parent)
+        rec_len.append(length)
+        heapq.heappush(heap, (tm, gap, idx))
+
+    # start: (0, 0) at s, because the pickup counts as a place to start from
+    push(0.0, 0.0, s, -1, 0.0)
+    settled = [None] * n  # node -> list of non-dominated (time, gap_rounded)
+
+    while heap:
+        tm, gap, idx = heapq.heappop(heap)
+        v = rec_node[idx]
+        gq = _round_up_gap(gap)
+        sv = settled[v]
+        if sv is not None:
+            dominated = False
+            for t2, g2 in sv:
+                if t2 <= tm and g2 <= gq:
+                    dominated = True
+                    break
+            if dominated:
+                continue
+            sv.append((tm, gq))
+        else:
+            settled[v] = [(tm, gq)]
+
+        if v == t:
+            path = []
+            i = idx
+            while i != -1:
+                path.append(rec_node[i])
+                i = rec_parent[i]
+            path.reverse()
+            return {"path": path, "time_s": tm, "length_m": rec_len[idx]}
+
+        base_len = rec_len[idx]
+        for w, length, time in adj[v]:
+            ng = gap + length
+            if ng > L:
+                continue  # the stretch before reaching w is too long
+            if reset[w]:
+                ng = 0.0
+            nt = tm + time
+            sw = settled[w]
+            if sw is not None:
+                ngq = _round_up_gap(ng)
+                dominated = False
+                for t2, g2 in sw:
+                    if t2 <= nt and g2 <= ngq:
+                        dominated = True
+                        break
+                if dominated:
+                    continue
+            push(nt, ng, w, idx, base_len + length)
+    return None
+
+
+def path_polyline(path, g=None):
+    """Lat/lon points for a node path."""
+    if g is None:
+        g = get_graph()
+    nodes = g.nodes
+    return [[nodes[v][0], nodes[v][1]] for v in path]
+
+
+def tradeoff(s, t, g=None, stops=None):
+    """Fastest path, then gap_limited for each limit in LIMITS.
+
+    Returns a list of {limit, time_s, length_m, longest_gap_m, feasible}.
+    A limit is skipped (reusing the previous path) when that path already meets it.
+    """
+    if g is None:
+        g = get_graph()
+    f = fastest(s, t, g)
+    if f is None:
+        return [
+            {"limit": L, "time_s": None, "length_m": None, "longest_gap_m": None, "feasible": False}
+            for L in LIMITS
+        ]
+    last_path = f["path"]
+    last_time = f["time_s"]
+    last_len = f["length_m"]
+    last_score = longest_gap(path_polyline(last_path, g), stops)
+
+    out = []
+    for L in LIMITS:
+        if last_score["longest_gap_m"] <= L:
+            out.append(
+                {
+                    "limit": L,
+                    "time_s": last_time,
+                    "length_m": last_len,
+                    "longest_gap_m": last_score["longest_gap_m"],
+                    "feasible": True,
+                }
+            )
+            continue
+        res = gap_limited(s, t, L, g)
+        if res is None:
+            out.append(
+                {"limit": L, "time_s": None, "length_m": None, "longest_gap_m": None, "feasible": False}
+            )
+            continue
+        sc = longest_gap(path_polyline(res["path"], g), stops)
+        last_path = res["path"]
+        last_time = res["time_s"]
+        last_len = res["length_m"]
+        last_score = sc
+        out.append(
+            {
+                "limit": L,
+                "time_s": res["time_s"],
+                "length_m": res["length_m"],
+                "longest_gap_m": sc["longest_gap_m"],
+                "feasible": True,
+            }
+        )
+    return out

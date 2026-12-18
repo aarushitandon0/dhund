@@ -462,7 +462,7 @@ export function getRideSteps(plan: RoutePlan): RideStep[] {
     },
     {
       title: `The fastest route: ${fastestMin} minutes.`,
-      body: 'This is the one most riders would be given.',
+      body: 'This is the route a speed-only planner picks.',
     },
     {
       title: 'What the fastest route leaves out.',

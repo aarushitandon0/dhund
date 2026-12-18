@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 import time
 
+from .access import add_road_access
 from .graph import haversine_m
 from .router import LIMITS, SearchTimeout, backup_limited, fastest, gap_limited, near_help
 from .score import StopIndex, sample_polyline
@@ -867,6 +868,7 @@ def plan(
             latlon = _node_polyline_latlon(path, graph)
             cum = _path_cum(path, graph)
             places = _route_places(path, graph, reset, cum, stops_index, stops_meta)
+            places, places_reachable = add_road_access(graph, path, places)
             backup = _route_backup(path, cum, backup_data, places, gap["longest_gap_m"])
             return {
                 "minutes": round(time_s / 60.0, 1),
@@ -877,6 +879,7 @@ def plan(
                 "stops_along": _route_stops_along(latlon, stops_index, stops_meta, STOPS_ALONG_M),
                 "near_spans": _near_spans(path, graph, reset, cum),
                 "places": places,
+                "places_reachable": places_reachable,
                 "backup_gap_m": backup["backup_gap_m"],
                 "backup_worst_place_id": backup["backup_worst_place_id"],
                 "place_spans": backup["place_spans"],
@@ -898,6 +901,7 @@ def plan(
             "stops_along": fast_fields["stops_along"],
             "near_spans": fast_fields["near_spans"],
             "places": fast_fields["places"],
+            "places_reachable": fast_fields["places_reachable"],
             "backup_gap_m": fast_fields["backup_gap_m"],
             "backup_worst_place_id": fast_fields["backup_worst_place_id"],
             "place_spans": fast_fields["place_spans"],
@@ -963,6 +967,7 @@ def plan(
                     "stops_along": fields["stops_along"],
                     "near_spans": fields["near_spans"],
                     "places": fields["places"],
+                    "places_reachable": fields["places_reachable"],
                     "backup_gap_m": fields["backup_gap_m"],
                     "backup_worst_place_id": fields["backup_worst_place_id"],
                     "place_spans": fields["place_spans"],
@@ -1036,6 +1041,7 @@ def plan(
                     "stops_along": fields["stops_along"],
                     "near_spans": fields["near_spans"],
                     "places": fields["places"],
+                    "places_reachable": fields["places_reachable"],
                     "backup_gap_m": fields["backup_gap_m"],
                     "backup_worst_place_id": fields["backup_worst_place_id"],
                     "place_spans": fields["place_spans"],
@@ -1149,6 +1155,7 @@ def plan(
                         "stops_along": f["stops_along"],
                         "near_spans": f["near_spans"],
                         "places": f["places"],
+                        "places_reachable": f["places_reachable"],
                         "backup_gap_m": f["backup_gap_m"],
                         "backup_worst_place_id": f["backup_worst_place_id"],
                         "place_spans": f["place_spans"],

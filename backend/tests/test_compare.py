@@ -231,18 +231,18 @@ def _strip_new(resp):
     out.pop("help_partial", None)
     out.pop("backup_routes", None)
     out.pop("backup_partial", None)
-    for r in [out["fastest"]]:
+    def strip_route(r):
         r.pop("near_spans", None)
         r.pop("places", None)
+        r.pop("places_reachable", None)
         r.pop("backup_gap_m", None)
         r.pop("backup_worst_place_id", None)
         r.pop("place_spans", None)
+
+    for r in [out["fastest"]]:
+        strip_route(r)
     for o in out["options"]:
-        o.pop("near_spans", None)
-        o.pop("places", None)
-        o.pop("backup_gap_m", None)
-        o.pop("backup_worst_place_id", None)
-        o.pop("place_spans", None)
+        strip_route(o)
     return out
 
 

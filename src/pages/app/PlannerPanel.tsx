@@ -62,6 +62,10 @@ interface PlannerPanelProps {
   reportsEnabled: boolean;
   reports: Record<string, WireReport>;
   onReport: (place: ReportTarget, status: 'open' | 'closed' | 'no_entry') => void;
+  highlightedPlaceId: string | null;
+  onHighlightPlace: (id: string | null) => void;
+  selectedPlaceId: string | null;
+  onSelectPlace: (id: string | null) => void;
 }
 
 export interface ReportTarget {
@@ -264,6 +268,7 @@ function GapSlider({
 
 function PlacesPreview({
   places,
+  placesReachable,
   closedPlaceId,
   onClosePlace,
   worstPlaceId,
@@ -271,8 +276,13 @@ function PlacesPreview({
   reportsEnabled,
   reports,
   onReport,
+  highlightedPlaceId,
+  onHighlightPlace,
+  selectedPlaceId,
+  onSelectPlace,
 }: {
   places: PlanPlace[];
+  placesReachable: number | null;
   closedPlaceId: string | null;
   onClosePlace: (id: string | null) => void;
   worstPlaceId: string | null;
@@ -280,6 +290,10 @@ function PlacesPreview({
   reportsEnabled: boolean;
   reports: Record<string, WireReport>;
   onReport: (place: ReportTarget, status: 'open' | 'closed' | 'no_entry') => void;
+  highlightedPlaceId: string | null;
+  onHighlightPlace: (id: string | null) => void;
+  selectedPlaceId: string | null;
+  onSelectPlace: (id: string | null) => void;
 }) {
   const [reportingId, setReportingId] = useState<string | null>(null);
   const closed = closedPlaceId ? places.find((p) => p.id === closedPlaceId) : undefined;
@@ -287,7 +301,14 @@ function PlacesPreview({
   return (
     <section aria-label="Pretend a place is closed" className="rounded-xl border border-white/8 bg-white/[0.03] p-3.5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[15px] font-medium text-frost">Places on this path</h3>
+        <div>
+          <h3 className="text-[15px] font-medium text-frost">Places on this path</h3>
+          {places.length > 0 && placesReachable !== null && (
+            <p className="mono-num mt-0.5 text-[12px] text-mist/75">
+              {placesReachable} of {places.length} within 300 m by road
+            </p>
+          )}
+        </div>
         {canCloseWorst && (
           <button
             type="button"
@@ -303,28 +324,51 @@ function PlacesPreview({
         <p className="text-[13px] leading-snug text-mist/75">No mapped places on this path.</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
-          {places.map((p) => {
+          {places.map((p, idx) => {
             const isClosed = p.id === closedPlaceId;
             const report = reportsEnabled ? reports[p.id] : undefined;
             const reporting = reportingId === p.id;
+            const highlighted = highlightedPlaceId === p.id;
+            const selected = selectedPlaceId === p.id;
+            const reachable = p.roadAccessM !== null && p.roadAccessM <= 300;
             return (
               <li
                 key={p.id}
-                className={`flex flex-col gap-2 rounded-lg border px-2.5 py-2 ${
-                  isClosed ? 'border-white/10 bg-white/[0.02]' : 'border-white/8'
+                data-place-id={p.id}
+                onMouseEnter={() => onHighlightPlace(p.id)}
+                onMouseLeave={() => onHighlightPlace(null)}
+                onFocus={() => onHighlightPlace(p.id)}
+                onBlur={() => onHighlightPlace(null)}
+                className={`flex flex-col gap-2 rounded-lg border px-2.5 py-2 transition-colors duration-150 ${
+                  highlighted || selected
+                    ? 'border-ember/55 bg-ember/10'
+                    : isClosed
+                      ? 'border-white/10 bg-white/[0.02]'
+                      : 'border-white/8'
                 }`}
               >
-                <span
-                  className={`min-w-0 text-[13px] leading-snug ${
-                    isClosed ? 'text-mist/60 line-through' : 'text-frost'
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => onSelectPlace(selected ? null : p.id)}
+                  aria-pressed={selected}
+                  className="min-w-0 text-left text-[13px] leading-snug focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
                 >
-                  {p.name ?? 'Unnamed'}
-                  <span className="text-mist/70">
-                    {' '}
-                    · {kindName(p.kind)} · {Math.round(p.atM)} m
+                  <span
+                    className={`min-w-0 text-[13px] leading-snug ${
+                      isClosed ? 'text-mist/60 line-through' : 'text-frost'
+                    }`}
+                  >
+                    <span className="mono-num mr-1 text-ember">{idx + 1}.</span>
+                    {p.name ?? 'Unnamed'}
+                    <span className="text-mist/70">
+                      {' '}
+                      · {kindName(p.kind)} · {Math.round(p.atM)} m
+                    </span>
                   </span>
-                </span>
+                  {!reachable && (
+                    <span className="mono-num mt-0.5 block text-[12px] text-ember/90">may need a longer detour</span>
+                  )}
+                </button>
                 {reportsEnabled && report && report.status === 'open' && (
                   <span className="mono-num text-[12px] text-sky">
                     Reported open {timeAgo(report.time)}
@@ -385,6 +429,11 @@ function PlacesPreview({
           })}
         </ul>
       )}
+      {places.length > 0 && (
+        <p className="mt-2 text-[12px] leading-relaxed text-mist/70">
+          Checked on mapped roads. Entrances are not checked.
+        </p>
+      )}
       {closed && previewGapM !== null && (
         <p role="status" className="mono-num mt-2 text-[12px] text-gap">
           Pretending {closed.name ?? 'this place'} is closed: longest gap {formatGap(previewGapM)}
@@ -444,6 +493,10 @@ export default function PlannerPanel({
   reportsEnabled,
   reports,
   onReport,
+  highlightedPlaceId,
+  onHighlightPlace,
+  selectedPlaceId,
+  onSelectPlace,
 }: PlannerPanelProps) {
   const sel = plan ? selectRoute(plan, gapSel) : null;
   const paths = plan ? buildPaths(plan) : [];
@@ -673,6 +726,7 @@ export default function PlannerPanel({
             selectedPath.places !== null && (
               <PlacesPreview
                 places={selectedPath.places}
+                placesReachable={selectedPath.route.placesReachable}
                 closedPlaceId={closedPlaceId}
                 onClosePlace={onClosePlace}
                 worstPlaceId={selectedPath.route.backupWorstPlaceId}
@@ -680,6 +734,10 @@ export default function PlannerPanel({
                 reportsEnabled={reportsEnabled}
                 reports={reports}
                 onReport={onReport}
+                highlightedPlaceId={highlightedPlaceId}
+                onHighlightPlace={onHighlightPlace}
+                selectedPlaceId={selectedPlaceId}
+                onSelectPlace={onSelectPlace}
               />
             )}
         </>

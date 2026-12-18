@@ -37,9 +37,14 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 ## `GET /health`
 
 ```json
-{ "ok": true, "region": "ap-southeast-2", "cities_loaded": ["delhi"], "features": ["conditions"], "computed_ms": 0, "cold_start": false }
+{ "ok": true, "region": "ap-southeast-2", "build_id": "11f461413c7e", "cities_loaded": ["delhi"], "features": ["conditions"], "computed_ms": 0, "cold_start": false }
 ```
 
+`build_id` is a short hash (12 hex characters) of the backend Python files the handler is
+running (`app.py` and every `dhundh/*.py`, in sorted order). `scripts/start-demo.ps1` compares
+it with the hash of the current source tree (`backend/scripts/print_build_id.py`) before
+reusing an API already listening on the port; if they differ, the script stops and asks you to
+close that process. Older deployments do not have `build_id`.
 `cities_loaded` lists the cities whose graph is loaded in this Lambda execution environment
 (Delhi is loaded at module level; Lucknow loads lazily on its first request).
 `features` lists optional routes the deployment supports; `"conditions"` means `GET /conditions`
@@ -127,7 +132,9 @@ Response 200:
                "stops_along": [ { "at_m": 930, "name": "...", "kind": "hospital", "hours_confirmed": true } ],
                "near_spans": [[0.0, 121.2], [970.6, 1104.9]],
                "places": [ { "id": "node/123", "name": "City Hospital", "kind": "hospital",
-                             "hours_tagged_24_7": false, "lat": 26.85, "lon": 80.94, "at_m": 970 } ],
+                             "hours_tagged_24_7": false, "lat": 26.85, "lon": 80.94, "at_m": 970,
+                             "road_access_m": 0 } ],
+               "places_reachable": 1,
                "backup_gap_m": 3795,
                "backup_worst_place_id": "way/1419507118",
                "place_spans": { "node/123": [[970.6, 1104.9]] } },
@@ -200,13 +207,20 @@ Fields:
   that cause the resets along the route, in route order. For each reset node on the path, the
   counting stops within 100 m of that node are taken with the same definition and haversine
   distance as the reset set. Each item is `{ "id", "name", "kind", "hours_tagged_24_7", "lat",
-  "lon", "at_m" }`: `id` is the OpenStreetMap id, `name` is `null` when unnamed, `kind` is
-  `hospital`, `fuel` or `pharmacy`, `hours_tagged_24_7` is `true` only when the data really has
-  the `opening_hours=24/7` tag (also for hospitals), and `at_m` is the distance along the route
-  to the nearest path node. Two stops are treated as one place when they have the same kind, are
-  within 60 m of each other, and have the same name ignoring case and spaces (or at least one is
-  unnamed). This merge applies to `places` only; `stops_along`, `stops` and the reset sets are
-  unchanged.
+  "lon", "at_m", "road_access_m" }`: `id` is the OpenStreetMap id, `name` is `null` when unnamed,
+  `kind` is `hospital`, `fuel` or `pharmacy`, `hours_tagged_24_7` is `true` only when the data
+  really has the `opening_hours=24/7` tag (also for hospitals), and `at_m` is the distance along
+  the route to the nearest path node. Two stops are treated as one place when they have the same
+  kind, are within 60 m of each other, and have the same name ignoring case and spaces (or at
+  least one is unnamed). This merge applies to `places` only; `stops_along`, `stops` and the
+  reset sets are unchanged.
+- `road_access_m` (on each place): the shortest **road** distance in metres, following the graph's
+  directed edges (one-way rules), from any path node within 100 m (straight line) of the place to
+  the graph node nearest to the place, rounded to the nearest metre. It is `null` when that
+  distance is over 400 m (the bounded Dijkstra stops there). This is information only: it does
+  not change the gap, the counts or the ranking. Entrances are not checked.
+- `places_reachable` (on `fastest`, every feasible option, every help route and every backup
+  route): the number of the route's `places` whose `road_access_m` is 300 m or less.
 - `help_routes`: a separate list (never inside `options`) of up to 2 routes found by a plain
   Dijkstra that prefers roads near mapped places: an edge costs `time` when it ends at a reset
   node, else `time * (1 + weight)`, tried for weights `0.5, 1, 2, 4` with the 2 km corridor

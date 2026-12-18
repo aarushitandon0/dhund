@@ -1,17 +1,12 @@
 import { formatSharePercent } from '../../data/api';
-import { formatGap, getBlindSpotSummary, getBlindSpotWorst } from '../../data/dhundh';
+import { getBlindSpotSummary } from '../../data/dhundh';
 import { BlindSpotPanel } from './HowItWorks';
 
 /** Story section: the blind-spot map, where the city has nowhere to stop. */
 export default function BlindSpotsStory() {
-  const worst = getBlindSpotWorst();
   const summary = getBlindSpotSummary();
   const share800 = formatSharePercent(summary?.share_within_m['800'] ?? 0);
-  const maxText = worst ? formatGap(worst.distM) : '—';
-  const maxSentence =
-    worst && worst.city !== 'Delhi'
-      ? `Some roads in ${worst.city} are up to ${maxText} away, and Dhundh shows exactly which.`
-      : `Some roads are up to ${maxText} away, and Dhundh shows exactly which.`;
+  const maxSentence = 'Some roads are several kilometres away, and the map shows which.';
   return (
     <section
       id="blind-spots"

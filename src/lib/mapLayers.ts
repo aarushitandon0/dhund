@@ -62,7 +62,7 @@ export const LAYERS = {
   dhundhGap: ['dhundh-gap-glow', 'dhundh-gap-line'],
   stops: ['stops-glow', 'stops-dot', 'stops-ring'],
   otherPaths: ['other-paths-line'],
-  selectedPlaces: ['selected-places-glow', 'selected-places-dot'],
+  selectedPlaces: ['selected-places-glow', 'selected-places-ring', 'selected-places-symbol'],
 } as const;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -260,17 +260,35 @@ export function addDhundhLayers(
       },
     } as maplibregl.LayerSpecification);
   }
-  if (!map.getLayer('selected-places-dot')) {
+  // highlight ring around the hovered or selected place (amber only for places to stop)
+  if (!map.getLayer('selected-places-ring')) {
     map.addLayer({
-      id: 'selected-places-dot',
+      id: 'selected-places-ring',
       type: 'circle',
       source: IDS.selectedPlaces,
+      filter: ['==', ['get', 'highlighted'], true],
       paint: {
-        'circle-color': ['case', ['==', ['get', 'closed'], true], COLORS.slate, COLORS.ember],
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4.4, 14, 6.8, 17, 9.2],
-        'circle-stroke-color': COLORS.night,
-        'circle-stroke-width': 1.4,
-        'circle-opacity': 1,
+        'circle-color': 'rgba(0,0,0,0)',
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 13, 14, 19, 17, 25],
+        'circle-stroke-color': COLORS.frost,
+        'circle-stroke-width': 2,
+        'circle-stroke-opacity': 0.95,
+        'circle-opacity': 0,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  // one amber marker per place with a plain SVG symbol for its kind and its number
+  if (!map.getLayer('selected-places-symbol')) {
+    map.addLayer({
+      id: 'selected-places-symbol',
+      type: 'symbol',
+      source: IDS.selectedPlaces,
+      layout: {
+        'icon-image': ['get', 'icon'],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.62, 14, 0.86, 17, 1.02],
+        'icon-anchor': 'center',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
       },
     } as maplibregl.LayerSpecification);
   }

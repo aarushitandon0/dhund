@@ -9,7 +9,6 @@ import {
   formatGap,
   formatLimit,
   formatMinutes,
-  getBlindSpotMaxM,
   getBlindSpotSummary,
   getDefaultGapLimit,
   getDelhiCityCenter,
@@ -53,7 +52,7 @@ const LAYERS = [
     index: '03',
     title: 'The blind-spot map',
     description: `Every road is coloured by how far it is from the nearest mapped place to stop. In Delhi, ${DELHI_SHARE_800} of road length is within 800 m of one, and ${DELHI_SHARE_1500} within 1.5 km.`,
-    why: `The longest no-stop road in Delhi is ${formatGap(getBlindSpotMaxM())} from the nearest mapped place to stop.`,
+    why: 'The blind-spot map shows which roads are furthest from a mapped place to stop.',
   },
 ] as const;
 

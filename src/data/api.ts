@@ -85,6 +85,8 @@ export interface WirePlace {
   lat: number;
   lon: number;
   at_m: number;
+  /** Road distance from the route to the nearest road point, or null over 400 m. */
+  road_access_m?: number | null;
 }
 
 export interface WireFastest {
@@ -96,6 +98,7 @@ export interface WireFastest {
   stops_along: WireStopAlong[];
   near_spans?: [number, number][];
   places?: WirePlace[];
+  places_reachable?: number;
   backup_gap_m?: number;
   backup_worst_place_id?: string | null;
   place_spans?: Record<string, [number, number][]> | null;
@@ -113,6 +116,7 @@ export interface WireOption {
   stops_along: WireStopAlong[] | null;
   near_spans?: [number, number][] | null;
   places?: WirePlace[] | null;
+  places_reachable?: number | null;
   backup_gap_m?: number | null;
   backup_worst_place_id?: string | null;
   place_spans?: Record<string, [number, number][]> | null;
@@ -129,6 +133,7 @@ export interface WireHelpRoute {
   stops_along: WireStopAlong[];
   near_spans?: [number, number][];
   places?: WirePlace[];
+  places_reachable?: number;
   backup_gap_m?: number;
   backup_worst_place_id?: string | null;
   place_spans?: Record<string, [number, number][]> | null;
@@ -503,6 +508,8 @@ export interface PlanPlace {
   hoursTagged247: boolean;
   coord: LngLat;
   atM: number;
+  /** Road distance in metres from the route to the road point nearest the place; null over 400 m. */
+  roadAccessM: number | null;
 }
 
 export interface PlanRoute {
@@ -517,6 +524,8 @@ export interface PlanRoute {
   stopsAlong: PlanStopAlong[];
   /** null for old-format data (no `places` field in the response). */
   places: PlanPlace[] | null;
+  /** Places with roadAccessM at most 300 m; null for old-format data. */
+  placesReachable: number | null;
   nearSpans: [number, number][];
   /** null for old-format data (no `backup_gap_m` field in the response). */
   backupGapM: number | null;
@@ -543,6 +552,7 @@ export interface PlanOption {
   gapEndM: number | null;
   stopsAlong: PlanStopAlong[];
   places: PlanPlace[] | null;
+  placesReachable: number | null;
   nearSpans: [number, number][];
   backupGapM: number | null;
   backupWorstPlaceId: string | null;
@@ -599,7 +609,13 @@ function adaptPlaces(list: WirePlace[] | null | undefined): PlanPlace[] | null {
     hoursTagged247: Boolean(p.hours_tagged_24_7),
     coord: [p.lon, p.lat] as LngLat,
     atM: p.at_m,
+    roadAccessM:
+      typeof p.road_access_m === 'number' && Number.isFinite(p.road_access_m) ? p.road_access_m : null,
   }));
+}
+
+function adaptReachable(n: number | null | undefined): number | null {
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
 }
 
 /** Places within this many metres along the route count as one spot. */
@@ -684,6 +700,7 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     gapEndM: f.gap_segment?.end_m ?? f.longest_gap_m,
     stopsAlong: adaptAlong(f.stops_along),
     places: adaptPlaces(f.places),
+    placesReachable: adaptReachable(f.places_reachable),
     nearSpans: adaptSpans(f.near_spans),
     ...adaptBackupFields(f),
   };
@@ -706,6 +723,7 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
       gapEndM: feasible ? (o.gap_segment?.end_m ?? null) : null,
       stopsAlong: feasible ? adaptAlong(o.stops_along) : [],
       places: feasible ? adaptPlaces(o.places) : null,
+      placesReachable: feasible ? adaptReachable(o.places_reachable) : null,
       nearSpans: feasible ? adaptSpans(o.near_spans) : [],
       ...backup,
       corridorUsedKm: feasible ? o.corridor_used_km : null,
@@ -722,6 +740,7 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     gapEndM: h.gap_segment?.end_m ?? h.longest_gap_m,
     stopsAlong: adaptAlong(h.stops_along),
     places: adaptPlaces(h.places),
+    placesReachable: adaptReachable(h.places_reachable),
     nearSpans: adaptSpans(h.near_spans),
     ...adaptBackupFields(h),
   });
@@ -797,6 +816,7 @@ export function optionAsRoute(o: PlanOption): PlanRoute | null {
     gapEndM: o.gapEndM ?? o.longestGapM,
     stopsAlong: o.stopsAlong,
     places: o.places,
+    placesReachable: o.placesReachable,
     nearSpans: o.nearSpans,
     backupGapM: o.backupGapM,
     backupWorstPlaceId: o.backupWorstPlaceId,

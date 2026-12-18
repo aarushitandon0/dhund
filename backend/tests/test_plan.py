@@ -442,7 +442,7 @@ def test_help_route_fields_and_options_unchanged():
     assert h["near_spans"] == [[0.0, 1000.0]]
     assert [p["name"] for p in h["places"]] == ["Night Fuel"]
     place = h["places"][0]
-    assert set(place) == {"id", "name", "kind", "hours_tagged_24_7", "lat", "lon", "at_m"}
+    assert set(place) == {"id", "name", "kind", "hours_tagged_24_7", "lat", "lon", "at_m", "road_access_m"}
     assert place["id"] == "f1"
     assert place["kind"] == "fuel"
     assert place["hours_tagged_24_7"] is True

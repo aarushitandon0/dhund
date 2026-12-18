@@ -168,6 +168,11 @@ export default function PathList({
                 </div>
               )}
               <div className="mono-num mt-0.5 text-[13px] text-frost/90">{placeCountText(p)}</div>
+              {!old && p.route.placesReachable !== null && (
+                <div className="mono-num mt-0.5 text-[12px] text-mist/75">
+                  {p.route.placesReachable} of {p.placeCount} within 300 m by road
+                </div>
+              )}
               {!old && (
                 <>
                   {kinds && <div className="mt-0.5 text-[12px] leading-snug text-mist/75">{kinds}</div>}
@@ -192,6 +197,9 @@ export default function PathList({
       <p className="text-[13px] leading-relaxed text-mist/70">
         Longest gap is measured along the route between mapped places to stop. Stops: {definitionLabel}. A place
         counts if it is within 100 m of the road in a straight line. Its entrance and opening hours are not checked.
+      </p>
+      <p className="text-[12px] leading-relaxed text-mist/70">
+        Checked on mapped roads. Entrances are not checked.
       </p>
     </div>
   );

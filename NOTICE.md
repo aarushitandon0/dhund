@@ -38,6 +38,7 @@ Versions are from `package.json` and `package-lock.json`.
 | GSAP | GSAP Standard "no charge" license — https://gsap.com/standard-license |
 | Lenis | MIT |
 | Tailwind CSS | MIT |
+| uqr 0.1.3 — QR codes drawn in the browser (Send to phone) | MIT — https://github.com/unjs/uqr |
 
 ## Build and development tools
 

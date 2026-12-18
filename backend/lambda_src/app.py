@@ -37,7 +37,9 @@ for _p in (HERE, BACKEND_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import dhundh as _dhundh_pkg  # noqa: E402
 from dhundh import report_store  # noqa: E402
+from dhundh.buildinfo import compute_build_id  # noqa: E402
 from dhundh.graph import load_graph  # noqa: E402
 from dhundh.metar import parse_metar_raw  # noqa: E402
 from dhundh.plan import (  # noqa: E402
@@ -50,6 +52,10 @@ from dhundh.plan import (  # noqa: E402
 )
 
 REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "ap-southeast-2"
+# Hash of the backend Python files this handler is running (see dhundh/buildinfo.py).
+BUILD_ID = compute_build_id(
+    os.path.abspath(__file__), os.path.dirname(os.path.abspath(_dhundh_pkg.__file__))
+)
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 # Optional: when set (e.g. under `sam local`), city files are read from this folder
 # (delhi_full/ and lucknow_full/ inside it) and S3 is never called.
@@ -670,6 +676,7 @@ def handler(event, context):
             health = {
                 "ok": True,
                 "region": REGION,
+                "build_id": BUILD_ID,
                 "cities_loaded": sorted(_cities.keys()),
                 "features": (["conditions"] + (["reports"] if _reports_available() else [])),
                 "computed_ms": _elapsed_ms(t0),

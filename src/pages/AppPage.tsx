@@ -52,6 +52,7 @@ import {
   stopsFC,
 } from '../lib/mapLayers';
 import { createBlindTileState, setBlindTilesVisible, syncBlindTiles } from '../lib/blindTiles';
+import { ensurePlaceMarkerImage, warmPlaceMarkerImages } from '../lib/placeMarkers';
 import {
   bearingAt,
   bearingBetween,
@@ -70,6 +71,8 @@ import { CustomerPhone, RiderPhone } from './app/PhoneViews';
 import DeliveryAppsPanel from './app/DeliveryAppsPanel';
 import ApiErrorCard, { isUnreachable } from './app/ApiErrorCard';
 import Briefing from './app/Briefing';
+import SendToPhone from './app/SendToPhone';
+import PlaceCard from './app/PlaceCard';
 import BlindSpotsPanel from './app/BlindSpotsPanel';
 import MapControls, { type ViewMode } from './app/MapControls';
 import RideHud from './app/RideHud';
@@ -169,20 +172,32 @@ function makeRouteLabelEl(color: string): HTMLDivElement {
   return el;
 }
 
-function placesFC(places: PlanPlace[], closedId: string | null = null) {
+function placesFC(
+  map: maplibregl.Map,
+  places: PlanPlace[],
+  closedId: string | null = null,
+  highlightedId: string | null = null,
+  selectedId: string | null = null,
+) {
   return {
     type: 'FeatureCollection' as const,
-    features: places.map((p) => ({
-      type: 'Feature' as const,
-      properties: {
-        id: p.id,
-        name: p.name ?? 'Unnamed',
-        kind: p.kind,
-        hoursConfirmed: p.hoursTagged247,
-        closed: closedId !== null && p.id === closedId,
-      },
-      geometry: { type: 'Point' as const, coordinates: p.coord },
-    })),
+    features: places.map((p, idx) => {
+      const closed = closedId !== null && p.id === closedId;
+      return {
+        type: 'Feature' as const,
+        properties: {
+          id: p.id,
+          name: p.name ?? 'Unnamed',
+          kind: p.kind,
+          hoursConfirmed: p.hoursTagged247,
+          closed,
+          number: idx + 1,
+          icon: ensurePlaceMarkerImage(map, p.kind, idx + 1, closed),
+          highlighted: highlightedId === p.id || selectedId === p.id,
+        },
+        geometry: { type: 'Point' as const, coordinates: p.coord },
+      };
+    }),
   };
 }
 
@@ -219,6 +234,10 @@ export default function AppPage() {
   const [retryTick, setRetryTick] = useState(0);
   // B4: "Pretend it's closed" preview on the selected path (never changes the plan)
   const [closedPlaceId, setClosedPlaceId] = useState<string | null>(null);
+  // place marker hover / click card
+  const [highlightedPlaceId, setHighlightedPlaceId] = useState<string | null>(null);
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [cardPos, setCardPos] = useState<{ x: number; y: number } | null>(null);
   // C3: delivery-app rule tab
   const [deliveryExtra, setDeliveryExtra] = useState(6);
   const [rulePlan, setRulePlan] = useState<AppPlan | null>(null);
@@ -277,6 +296,11 @@ export default function AppPage() {
   const reqSeq = useRef(0);
   const blindStateRef = useRef(createBlindTileState());
   const clickHandlerRef = useRef<(ll: LngLat) => void>(() => {});
+  const highlightRef = useRef<(id: string | null) => void>(() => {});
+  highlightRef.current = setHighlightedPlaceId;
+  const selectPlaceRef = useRef<(id: string | null) => void>(() => {});
+  selectPlaceRef.current = setSelectedPlaceId;
+  const placeHandlersRef = useRef(false);
   const markersRef = useRef<{
     pickup: { marker: maplibregl.Marker; label: HTMLSpanElement };
     drop: { marker: maplibregl.Marker; label: HTMLSpanElement };
@@ -488,6 +512,12 @@ export default function AppPage() {
   useEffect(() => {
     setClosedPlaceId(null);
   }, [plan, gapSel, cityId, pickup, drop]);
+
+  // place highlight / card resets when the path, tab or trip changes
+  useEffect(() => {
+    setHighlightedPlaceId(null);
+    setSelectedPlaceId(null);
+  }, [plan, gapSel, cityId, pickup, drop, tab]);
 
   // C3: fetch the plan with the delivery-app rule for the chosen extra-minutes step
   useEffect(() => {
@@ -916,7 +946,16 @@ export default function AppPage() {
 
   const handleMapReady = useCallback((map: maplibregl.Map) => {
     mapRef.current = map;
-    map.on('click', (e) => clickHandlerRef.current([e.lngLat.lng, e.lngLat.lat]));
+    warmPlaceMarkerImages(map);
+    map.on('click', (e) => {
+      // a click on a place marker opens its card, not a pickup/drop
+      if (map.getLayer('selected-places-symbol')) {
+        const hit = map.queryRenderedFeatures(e.point, { layers: ['selected-places-symbol'] });
+        if (hit.length > 0) return;
+      }
+      setSelectedPlaceId(null);
+      clickHandlerRef.current([e.lngLat.lng, e.lngLat.lat]);
+    });
     map.on('dragstart', () => rideDragRef.current());
     setMapReady(true);
   }, []);
@@ -987,6 +1026,25 @@ export default function AppPage() {
     } else {
       m.drop.marker.getElement().style.display = 'none';
     }
+    // keep the label inside the map: near the right edge it flips to the left of its dot
+    const map = mapRef.current;
+    if (!map) return;
+    const flipSides = () => {
+      const w = map.getCanvas().clientWidth;
+      for (const item of [m.pickup, m.drop]) {
+        const el = item.marker.getElement();
+        if (el.style.display === 'none') continue;
+        const pt = map.project(item.marker.getLngLat());
+        const flip = pt.x > w - 160;
+        el.style.flexDirection = flip ? 'row-reverse' : 'row';
+        item.marker.setOffset(flip ? [-el.offsetWidth, 0] : [0, 0]);
+      }
+    };
+    flipSides();
+    map.on('move', flipSides);
+    return () => {
+      map.off('move', flipSides);
+    };
   }, [pickup, drop, tab, mapReady]);
 
   // cursor + Esc while a field is armed
@@ -1020,6 +1078,27 @@ export default function AppPage() {
       );
     }
     addRideOverlayLayers(map);
+    // place marker hover and click are attached once, after the layer first exists
+    if (!placeHandlersRef.current && map.getLayer('selected-places-symbol')) {
+      placeHandlersRef.current = true;
+      map.on('mousemove', 'selected-places-symbol', (e) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        map.getCanvas().style.cursor = 'pointer';
+        const id = String((f.properties as { id?: string } | null)?.id ?? '');
+        if (id) highlightRef.current(id);
+      });
+      map.on('mouseleave', 'selected-places-symbol', () => {
+        map.getCanvas().style.cursor = '';
+        highlightRef.current(null);
+      });
+      map.on('click', 'selected-places-symbol', (e) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        const id = String((f.properties as { id?: string } | null)?.id ?? '');
+        if (id) selectPlaceRef.current(id);
+      });
+    }
     const sel = selectRoute(plan, gapSel);
     const paths = buildPaths(plan);
     const selPath = pathForSelection(paths, gapSel) ?? paths[0];
@@ -1036,9 +1115,9 @@ export default function AppPage() {
     );
     (map.getSource(IDS.stops) as maplibregl.GeoJSONSource).setData(stopsFC(plan.stops) as never);
     (map.getSource(IDS.selectedPlaces) as maplibregl.GeoJSONSource).setData(
-      placesFC(sel.route.places ?? [], closedPlaceId) as never,
+      placesFC(map, sel.route.places ?? [], closedPlaceId, highlightedPlaceId, selectedPlaceId) as never,
     );
-  }, [plan, gapSel, mapReady, closedPlaceId, closedPreview, previewGapGeometry]);
+  }, [plan, gapSel, mapReady, closedPlaceId, closedPreview, previewGapGeometry, highlightedPlaceId, selectedPlaceId]);
 
   // reported places left out of the plan: grey marker with the report time
   useEffect(() => {
@@ -1143,19 +1222,21 @@ export default function AppPage() {
     set(
       fl.dhundh,
       `DHUNDH · ${(sel.route.distanceM / 1000).toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
-      sel.route.geometry.length > 1 ? midpoint(sel.route.geometry, 0.65) : null,
+      sel.route.geometry.length > 1 ? midpoint(sel.route.geometry, 0.82) : null,
       show,
     );
     set(
       fl.fastestGap,
-      `LONGEST GAP ${fast.longestGapM} m`,
+      `${formatGap(fast.longestGapM)} without a mapped place`,
       fast.gapSegment.length > 1 ? midpoint(fast.gapSegment) : null,
       show,
     );
     const previewGeom = closedPreview && previewGapGeometry && previewGapGeometry.length > 1 ? previewGapGeometry : null;
     set(
       fl.dhundhGap,
-      closedPreview ? `LONGEST GAP ${Math.round(closedPreview.longestGapM)} m` : `LONGEST GAP ${sel.route.longestGapM} m`,
+      closedPreview
+        ? `${formatGap(Math.round(closedPreview.longestGapM))} without a mapped place`
+        : `${formatGap(sel.route.longestGapM)} without a mapped place`,
       closedPreview
         ? previewGeom
           ? midpoint(previewGeom)
@@ -1381,6 +1462,41 @@ export default function AppPage() {
   }, [plan, gapSel, departureMin]);
   const display = useTweenedDisplay(targets, !reduced);
 
+  // ---- place card: the selected place on the current route ----------------
+  const selectedRoutePlaces = plan ? selectRoute(plan, gapSel).route.places : null;
+  const selectedPlaceIndex = selectedRoutePlaces
+    ? selectedRoutePlaces.findIndex((p) => p.id === selectedPlaceId)
+    : -1;
+  const selectedPlace = selectedPlaceIndex >= 0 && selectedRoutePlaces ? selectedRoutePlaces[selectedPlaceIndex] : null;
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !selectedPlace) {
+      setCardPos(null);
+      return;
+    }
+    const update = () => {
+      const canvas = map.getCanvas();
+      const pt = map.project(selectedPlace.coord);
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const cardW = Math.min(300, w - 24);
+      const cardH = Math.min(340, h - 16);
+      const x = Math.max(8, Math.min(w - cardW - 8, pt.x + 14));
+      const y = Math.max(8, Math.min(h - cardH - 8, pt.y - 24));
+      setCardPos({ x, y });
+    };
+    update();
+    map.on('move', update);
+    map.on('zoom', update);
+    map.on('resize', update);
+    return () => {
+      map.off('move', update);
+      map.off('zoom', update);
+      map.off('resize', update);
+    };
+  }, [selectedPlace]);
+
   // ---- fog stops projection ----------------------------------------------
   const getFogStops = useCallback((): FogStop[] => {
     const map = mapRef.current;
@@ -1462,6 +1578,10 @@ export default function AppPage() {
           reportsEnabled={reportsEnabled}
           reports={reports}
           onReport={onReportPlace}
+          highlightedPlaceId={highlightedPlaceId}
+          onHighlightPlace={setHighlightedPlaceId}
+          selectedPlaceId={selectedPlaceId}
+          onSelectPlace={setSelectedPlaceId}
         />
       ) : tab === 'rider' ? (
         plan ? (
@@ -1473,6 +1593,7 @@ export default function AppPage() {
               ride={{ active: rideActive, store: rideStoreRef.current.store }}
             />
             <Briefing plan={plan} gapSel={gapSel} rideActive={rideActive} />
+            <SendToPhone plan={plan} gapSel={gapSel} pickup={pickup} drop={drop} />
             <p className="text-center text-[15px] leading-relaxed text-mist/75">
               One-thumb view for the rider. The next mapped stop, the gap ahead and the distance update as the ride
               moves along the selected route.
@@ -1832,6 +1953,21 @@ export default function AppPage() {
             onReady={handleMapReady}
             ariaLabel={`Map of ${city?.name ?? 'the city'} showing the fastest route and Dhundh's route`}
           />
+          {selectedPlace && cardPos && tab !== 'blind' && !rideActive && (
+            <div
+              className="pointer-events-none absolute z-30"
+              style={{ left: cardPos.x, top: cardPos.y }}
+            >
+              <PlaceCard
+                place={selectedPlace}
+                number={selectedPlaceIndex + 1}
+                reportsEnabled={reportsEnabled}
+                report={reportsEnabled ? reports[selectedPlace.id] : undefined}
+                onReport={onReportPlace}
+                onClose={() => setSelectedPlaceId(null)}
+              />
+            </div>
+          )}
           <FogCanvas
             tone="dark"
             snow={fogOn && !isBlind}

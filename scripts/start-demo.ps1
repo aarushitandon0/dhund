@@ -167,7 +167,17 @@ if (Test-PortListening $ApiPort) {
   $health = Get-ApiHealth
   if (Test-IsDhundh $health) {
     $runtime = if ($health.runtime) { $health.runtime } else { 'unknown runtime' }
-    Write-Step "Port $ApiPort already has Dhundh running ($runtime); reusing it"
+    $currentBuild = ''
+    try {
+      $currentBuild = [string]((& python backend/scripts/print_build_id.py) | Select-Object -First 1)
+      if ($currentBuild) { $currentBuild = $currentBuild.Trim() }
+    } catch { $currentBuild = '' }
+    $existingBuild = if ($health.build_id) { [string]$health.build_id } else { '' }
+    if (-not $currentBuild -or $existingBuild -ne $currentBuild) {
+      $shown = if ($existingBuild) { $existingBuild } else { 'no build id' }
+      Stop-WithError "Port $ApiPort is running an older Dhundh API ($shown; current code is $currentBuild) in $(Get-PortOwner $ApiPort). Close that window or stop that process, then run this script again."
+    }
+    Write-Step "Port $ApiPort already has Dhundh running ($runtime, build $existingBuild); reusing it"
     $features = @($health.features)
     if ($features -notcontains 'reports') {
       Write-Host '   note: that API was started before the reports setup; restart it to enable reports' -ForegroundColor Yellow

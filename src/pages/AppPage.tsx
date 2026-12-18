@@ -8,11 +8,14 @@ import { Logo } from '../components/Logo';
 import {
   adaptPlan,
   buildPaths,
+  clearPlanCache,
   closedPlaceGap,
   defaultSelection,
   getCities,
   getHealth,
   getPlan,
+  getReports,
+  postReport,
   insideBbox,
   isAwsRegion,
   isBackupSelection,
@@ -28,6 +31,7 @@ import {
   type GapSelection,
   type PlanPlace,
   type PlanRoute,
+  type WireReport,
 } from '../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes, type LngLat } from '../data/dhundh';
 import { lineLength, pointAtDistance, sliceLine } from '../lib/geo';
@@ -64,6 +68,7 @@ import PlannerPanel from './app/PlannerPanel';
 import { useTweenedDisplay, type PlannerDisplay } from './app/display';
 import { CustomerPhone, RiderPhone } from './app/PhoneViews';
 import DeliveryAppsPanel from './app/DeliveryAppsPanel';
+import ApiErrorCard, { isUnreachable } from './app/ApiErrorCard';
 import Briefing from './app/Briefing';
 import BlindSpotsPanel from './app/BlindSpotsPanel';
 import MapControls, { type ViewMode } from './app/MapControls';
@@ -115,7 +120,7 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'rider', label: 'Rider view', short: 'Rider' },
   { id: 'customer', label: 'Customer view', short: 'Customer' },
   { id: 'blind', label: 'Blind spots', short: 'Blind spots' },
-  { id: 'delivery', label: 'For delivery apps', short: 'Delivery' },
+  { id: 'delivery', label: 'For delivery apps', short: 'For apps' },
 ];
 
 const PEEK_H = 204;
@@ -200,6 +205,7 @@ export default function AppPage() {
 
   const [cityList, setCityList] = useState<CityInfo[] | null>(null);
   const [citiesError, setCitiesError] = useState<ApiError | null>(null);
+  const [citiesRetryTick, setCitiesRetryTick] = useState(0);
   const [cityId, setCityId] = useState<string>('');
   const [pickup, setPickup] = useState<FieldValue | null>(null);
   const [drop, setDrop] = useState<FieldValue | null>(null);
@@ -218,12 +224,16 @@ export default function AppPage() {
   const [rulePlan, setRulePlan] = useState<AppPlan | null>(null);
   const [ruleLoading, setRuleLoading] = useState(false);
   const [ruleError, setRuleError] = useState<ApiError | null>(null);
+  const [ruleRetryTick, setRuleRetryTick] = useState(0);
   const [armed, setArmed] = useState<FieldKey | null>(null);
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoMsg, setGeoMsg] = useState<string | null>(null);
   const [fogOn, setFogOn] = useState(true);
   const [parkingOn, setParkingOn] = useState(false);
   const [healthFeatures, setHealthFeatures] = useState<string[]>([]);
+  const [reports, setReports] = useState<Record<string, WireReport>>({});
+  const [reportsTick, setReportsTick] = useState(0);
+  const [deliveryPause, setDeliveryPause] = useState(0);
   const [tab, setTab] = useState<Tab>('planner');
   const [collapsed, setCollapsed] = useState(false);
   const [sheet, setSheet] = useState<SheetSnap>('half');
@@ -249,6 +259,7 @@ export default function AppPage() {
   const city = useMemo(() => cityList?.find((c) => c.id === cityId) ?? null, [cityList, cityId]);
   const parkingAvailable = Boolean(city?.definitions?.includes('P'));
   const definition: 'B' | 'P' = parkingOn && parkingAvailable ? 'P' : 'B';
+  const reportsEnabled = healthFeatures.includes('reports');
 
   const mapRef = useRef<maplibregl.Map | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -277,6 +288,7 @@ export default function AppPage() {
     dhundhGap: { marker: maplibregl.Marker; el: HTMLDivElement };
   } | null>(null);
   const otherLabelsRef = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLDivElement }>>(new Map());
+  const reportedCoordsRef = useRef<Record<string, { coord: LngLat; name: string | null }>>({});
 
   // ---- ride + camera refs -------------------------------------------------
   const reducedRef = useRef(reduced);
@@ -339,6 +351,7 @@ export default function AppPage() {
   // ---- cities -------------------------------------------------------------
   useEffect(() => {
     let alive = true;
+    setCitiesError(null);
     getCities()
       .then((list) => {
         if (!alive) return;
@@ -357,7 +370,7 @@ export default function AppPage() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [citiesRetryTick]);
 
   const switchCity = useCallback((id: string) => {
     const found = cityListRef.current?.find((x) => x.id === id) ?? null;
@@ -408,6 +421,61 @@ export default function AppPage() {
     };
   }, [cityId, pickup, drop, retryTick, definition]);
 
+  // ---- rider reports: current reports for the city -------------------------
+  useEffect(() => {
+    if (!cityId || !reportsEnabled) {
+      setReports({});
+      return;
+    }
+    let alive = true;
+    getReports(cityId)
+      .then((list) => {
+        if (!alive) return;
+        const map: Record<string, WireReport> = {};
+        for (const r of list) map[r.place_id] = r;
+        setReports(map);
+      })
+      .catch(() => {
+        if (alive) setReports({});
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cityId, reportsEnabled, reportsTick]);
+
+  // remember coordinates of places seen in plans so a left-out place can be shown on the map
+  useEffect(() => {
+    if (!plan) return;
+    const add = (places: PlanPlace[] | null | undefined) => {
+      for (const p of places ?? []) {
+        if (!reportedCoordsRef.current[p.id]) {
+          reportedCoordsRef.current[p.id] = { coord: p.coord, name: p.name };
+        }
+      }
+    };
+    add(plan.fastest.places);
+    for (const o of plan.options) add(o.places);
+    for (const h of plan.helpRoutes) add(h.places);
+    for (const b of plan.backupRoutes) add(b.places);
+  }, [plan]);
+
+  const onReportPlace = useCallback(
+    async (place: { id: string; name: string | null; coord?: LngLat }, status: 'open' | 'closed' | 'no_entry') => {
+      if (!cityId) return;
+      if (place.coord) reportedCoordsRef.current[place.id] = { coord: place.coord, name: place.name };
+      try {
+        await postReport(cityId, place.id, status);
+        clearPlanCache();
+        setReportsTick((n) => n + 1);
+        setRetryTick((n) => n + 1);
+        setRuleRetryTick((n) => n + 1);
+      } catch (e) {
+        setError(toApiError(e));
+      }
+    },
+    [cityId],
+  );
+
   // turning parking on or off plans the same trip again and selects the default path
   const onParkingOn = useCallback((on: boolean) => {
     setParkingOn(on);
@@ -438,6 +506,7 @@ export default function AppPage() {
           { lat: drop.coord[1], lon: drop.coord[0] },
           definition,
           deliveryExtra,
+          deliveryPause > 0 ? deliveryPause : undefined,
         );
         if (cancelled) return;
         const cName = cityListRef.current?.find((c) => c.id === cityId)?.name ?? '';
@@ -453,7 +522,7 @@ export default function AppPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab, cityId, pickup, drop, definition, deliveryExtra]);
+  }, [tab, cityId, pickup, drop, definition, deliveryExtra, deliveryPause, ruleRetryTick]);
 
   // B4 preview: longest gap when the chosen place is closed, from place_spans
   const selectedRoute = useMemo(() => (plan ? selectRoute(plan, gapSel) : null), [plan, gapSel]);
@@ -971,6 +1040,40 @@ export default function AppPage() {
     );
   }, [plan, gapSel, mapReady, closedPlaceId, closedPreview, previewGapGeometry]);
 
+  // reported places left out of the plan: grey marker with the report time
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const markers: maplibregl.Marker[] = [];
+    const show = tab !== 'blind' && !!plan && !rideActive;
+    if (show && plan) {
+      for (const p of plan.placesLeftOut) {
+        const cached = reportedCoordsRef.current[p.id];
+        if (!cached) continue;
+        const statusText =
+          p.status === 'no_entry' ? 'could not enter' : p.status === 'closed' ? 'closed' : p.status;
+        const ms = Date.parse(p.time);
+        const mins = Number.isFinite(ms) ? Math.max(1, Math.floor((Date.now() - ms) / 60000)) : 1;
+        const el = document.createElement('div');
+        el.style.cssText = 'display:flex;align-items:center;gap:6px;pointer-events:none';
+        const dot = document.createElement('span');
+        dot.style.cssText =
+          'width:10px;height:10px;border-radius:50%;background:#5B6B80;border:2px solid #0B1220;box-shadow:0 0 0 3px rgba(91,107,128,0.35);flex:none';
+        const label = document.createElement('span');
+        label.className = 'mono-label';
+        label.style.cssText =
+          'font-size:10px;padding:3px 6px;border-radius:5px;background:rgba(11,18,32,0.88);color:#C9D6E3;border:1px solid rgba(91,107,128,0.7);white-space:nowrap';
+        label.textContent = `${p.name ?? 'Unnamed place'} · reported ${statusText} ${mins} min ago`;
+        el.append(dot, label);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat(cached.coord).addTo(map);
+        markers.push(marker);
+      }
+    }
+    return () => {
+      for (const m of markers) m.remove();
+    };
+  }, [plan, mapReady, tab, rideActive]);
+
   // route labels (text + position from the response)
   useEffect(() => {
     const fl = labelsRef.current;
@@ -1309,13 +1412,19 @@ export default function AppPage() {
       : null;
 
   // ---- panel content ------------------------------------------------------
+  const retryCities = () => {
+    setCitiesError(null);
+    setCitiesRetryTick((n) => n + 1);
+  };
+  const retryPlan = () => setRetryTick((n) => n + 1);
+  const planUnreachable = error !== null && isUnreachable(error);
   const panelBody = (
     <>
-      {!city || !cityList ? (
+      {citiesError ? (
+        <ApiErrorCard onRetry={retryCities} />
+      ) : !city || !cityList ? (
         <div className="flex h-48 items-center justify-center px-4">
-          <span className="mono-label text-[12px] text-mist/70">
-            {citiesError ? citiesError.message : 'Loading Delhi and Lucknow…'}
-          </span>
+          <span className="mono-label text-[12px] text-mist/70">Loading Delhi and Lucknow…</span>
         </div>
       ) : tab === 'planner' ? (
         <PlannerPanel
@@ -1342,7 +1451,7 @@ export default function AppPage() {
           loading={loading}
           slow={slow}
           error={error}
-          onRetry={() => setRetryTick((n) => n + 1)}
+          onRetry={retryPlan}
           display={display}
           departureMin={departureMin}
           awsRegion={awsRegion}
@@ -1350,6 +1459,9 @@ export default function AppPage() {
           closedPlaceId={closedPlaceId}
           onClosePlace={setClosedPlaceId}
           previewGapM={closedPreview ? closedPreview.longestGapM : null}
+          reportsEnabled={reportsEnabled}
+          reports={reports}
+          onReport={onReportPlace}
         />
       ) : tab === 'rider' ? (
         plan ? (
@@ -1366,8 +1478,16 @@ export default function AppPage() {
               moves along the selected route.
             </p>
           </div>
+        ) : planUnreachable ? (
+          <ApiErrorCard onRetry={retryPlan} />
         ) : (
-          <p className="text-[15px] text-mist/75">Pick a pickup and a drop to see the rider view.</p>
+          <p className="text-[15px] text-mist/75">
+            {!pickup || !drop
+              ? 'Pick a pickup and a drop to see the rider view.'
+              : loading
+                ? 'Planning…'
+                : 'Waiting for the router…'}
+          </p>
         )
       ) : tab === 'delivery' ? (
         <DeliveryAppsPanel
@@ -1378,8 +1498,11 @@ export default function AppPage() {
           plan={rulePlan && rulePlan.city === cityId ? rulePlan : null}
           loading={ruleLoading}
           error={ruleError}
+          onRetry={() => setRuleRetryTick((n) => n + 1)}
           extraMinutes={deliveryExtra}
           onExtraMinutes={setDeliveryExtra}
+          pauseBelowM={deliveryPause}
+          onPauseBelowM={setDeliveryPause}
         />
       ) : tab === 'customer' ? (
         plan ? (
@@ -1395,8 +1518,16 @@ export default function AppPage() {
               The customer sees the arrival time for the selected route, and the difference against the fastest route.
             </p>
           </div>
+        ) : planUnreachable ? (
+          <ApiErrorCard onRetry={retryPlan} />
         ) : (
-          <p className="text-[15px] text-mist/75">Pick a pickup and a drop to see the customer view.</p>
+          <p className="text-[15px] text-mist/75">
+            {!pickup || !drop
+              ? 'Pick a pickup and a drop to see the customer view.'
+              : loading
+                ? 'Planning…'
+                : 'Waiting for the router…'}
+          </p>
         )
       ) : (
         <BlindSpotsPanel city={city} parkingOn={parkingOn && parkingAvailable} />
@@ -1429,22 +1560,22 @@ export default function AppPage() {
     <div
       role="tablist"
       aria-label="App views"
-      className="flex gap-1 rounded-xl border border-white/8 bg-night/55 p-1"
+      className="flex flex-wrap gap-1 rounded-xl border border-white/8 bg-night/55 p-1"
     >
       {TABS.map((t) => (
         <button
           key={t.id}
           type="button"
           role="tab"
+          aria-label={t.label}
           aria-selected={tab === t.id}
           onClick={() => setTab(t.id)}
-          className={`flex-1 whitespace-nowrap rounded-lg px-1 text-[13px] font-medium transition-[background-color,color] duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky ${
+          className={`min-w-0 flex-1 grow basis-auto whitespace-nowrap rounded-lg px-2 text-[13px] font-medium transition-[background-color,color] duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky ${
             tab === t.id ? 'bg-sky text-night' : 'text-mist/75 hover:bg-white/6 hover:text-frost'
           }`}
           style={{ minHeight: 44 }}
         >
-          <span className="md:hidden">{t.short}</span>
-          <span className="hidden md:inline">{t.label}</span>
+          <span aria-hidden="true">{t.short}</span>
         </button>
       ))}
     </div>
@@ -1577,7 +1708,9 @@ export default function AppPage() {
   const plannedRideLabel = selForPeek
     ? `Riding: ${plannedRideName} · ${selForPeek.route.distanceKm.toFixed(1)} km · ${formatMinutes(selForPeek.route.minutes)}`
     : 'Riding: —';
-  const startFooter = (variant: 'panel' | 'sheet' | 'peek') => (
+  const startFooter = (variant: 'panel' | 'sheet' | 'peek') => {
+    if (!plan) return null;
+    return (
     <div
       className={
         variant === 'panel'
@@ -1617,7 +1750,8 @@ export default function AppPage() {
         </>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <div className="relative flex h-[100dvh] w-full overflow-hidden bg-night">
@@ -1675,7 +1809,7 @@ export default function AppPage() {
                   </button>
                 </div>
               </header>
-              <div className="px-6 pb-2.5">{cityPicker}</div>
+              {cityList && cityList.length > 0 && <div className="px-6 pb-2.5">{cityPicker}</div>}
               <div className="px-6 pb-3">{tabsBar}</div>
               <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
                 {panelBody}
@@ -1748,14 +1882,14 @@ export default function AppPage() {
           )}
           {isMobile && !rideActive && (
             <div className="absolute left-3 right-3 top-12 z-20 rounded-lg border border-white/10 bg-night/80 px-3 py-1.5 text-[12px] leading-snug text-mist/80 backdrop-blur-sm">
-              <span>Stops: {definitionLabel}</span>
+              {city && <span>Stops: {definitionLabel}</span>}
               <span className="block text-mist/65">Map data © OpenStreetMap contributors</span>
             </div>
           )}
         </div>
         {!isMobile && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/8 bg-night/90 px-4 py-2 text-[12px] text-mist/75">
-            <span>Stops: {definitionLabel}</span>
+            {city && <span>Stops: {definitionLabel}</span>}
             <span className="text-mist/65">Map data © OpenStreetMap contributors</span>
           </div>
         )}
@@ -1790,9 +1924,18 @@ export default function AppPage() {
             {sheet === 'peek' ? (
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="min-h-0 flex-1 overflow-hidden">
-                  {peekSlider ?? (
-                    <div className="px-4 pb-3 text-[14px] text-mist/70">Pick a pickup and a drop to plan.</div>
-                  )}
+                  {peekSlider ??
+                    (citiesError ? (
+                      <div className="px-4 pb-3">
+                        <ApiErrorCard onRetry={retryCities} />
+                      </div>
+                    ) : planUnreachable ? (
+                      <div className="px-4 pb-3">
+                        <ApiErrorCard onRetry={retryPlan} />
+                      </div>
+                    ) : (
+                      <div className="px-4 pb-3 text-[14px] text-mist/70">Pick a pickup and a drop to plan.</div>
+                    ))}
                 </div>
                 {tab !== 'blind' && startFooter('peek')}
               </div>
@@ -1810,7 +1953,7 @@ export default function AppPage() {
                     <span aria-hidden="true">←</span> Story
                   </Link>
                 </header>
-                <div className="px-4 pb-2">{cityPicker}</div>
+                {cityList && cityList.length > 0 && <div className="px-4 pb-2">{cityPicker}</div>}
                 <div className="px-4 pb-3">{tabsBar}</div>
                 <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
                   {panelBody}

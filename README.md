@@ -24,6 +24,9 @@ On a foggy winter morning visibility can drop to tens of metres. A rider may nee
 
 Every route also reports a **backup gap** — the worst longest gap if any one of its places is closed — and the planner can search for routes that hold a gap limit even then (a separate `backup_routes` list). The delivery-app rule (`max_extra_minutes`, 0–15) turns the comparison into one route; on 100 simulated trips per city with 6 extra minutes allowed it changed the route on 62 of 100 Delhi trips (median longest gap 3.4 km → 2.3 km) and 67 of 100 Lucknow trips (3.3 km → 2.5 km), at an average of +1.7 and +1.9 minutes per trip. A spoken briefing in English or Hindi can be read aloud in the browser before leaving, using the selected path's numbers only. The backend also runs locally on AWS SAM (see [docs/RUN_LOCAL_AWS.md](docs/RUN_LOCAL_AWS.md)).
 
+- **Rider reports.** Riders can report a mapped place as open, closed or could not enter; the latest report counts for 3 hours and a closed or could-not-enter place is left out of the next plan (the merged place, with reset nodes kept only where another usable place is within 100 m). Reports are stored in Amazon DynamoDB, which runs locally on DynamoDB Local, and `/health` lists `reports` only when storage works.
+- **Fog pause rule.** An optional `pause_below_m` on `/plan` (50, 200, 500 or 1000 m) returns a `dispatch` answer of hold, go or unknown from the latest airport visibility, without changing the routes; the `For apps` tab shows the setting, the current reading and how many 5–9 AM hours in the last 14 days were under it.
+
 ## Real results
 
 Numbers below are read from `src/data/story.json` (captured from the live router on 17 December 2026) and the blind-spot summaries in the same file and in `backend/data/*_full/blindspot_summary.json`.
@@ -82,6 +85,7 @@ flowchart LR
 | AWS Lambda | Runs the gap-limited router (`dhundh-api`, Python 3.12, arm64) | ap-southeast-2 |
 | Amazon API Gateway | HTTP API the site calls (`GET /health`, `GET /cities`, `POST /plan`) | ap-southeast-2 |
 | Amazon S3 | Stores the prepared road graphs, stops and city metadata | ap-southeast-2 |
+| Amazon DynamoDB | Stores rider reports (city, place id, status, time, expiry); runs locally on DynamoDB Local | ap-southeast-2 |
 | AWS Amplify Hosting | Serves the static site | ap-southeast-2 |
 | Amazon Location Service | Base map style when an API key is configured; without a key the site draws its own dark style over OpenFreeMap vector tiles | ap-southeast-2 |
 
@@ -100,6 +104,8 @@ flowchart LR
 - **Parking access is mostly not confirmed.** The optional parking areas are mapped in OpenStreetMap, and public access is not confirmed for most of them.
 - **One closed place at a time.** The backup gap and backup routes assume exactly one place is closed, not several; hours and entrances are not checked.
 - **Simulated trips, not real orders.** The delivery-app rule numbers come from 100 simulated trips per city (seed 20261218, 1.5–6 km straight line, definition B, without parking areas).
+- **Reports are not verified.** Anyone can send a report without signing in; a real launch would need rider sign-in. Reports count for 3 hours and only the latest report for a place wins.
+- **One airport reading for the whole city.** The fog pause rule uses one airport's measured visibility, not each road, and is a company rule rather than live navigation.
 
 ## Run it locally
 

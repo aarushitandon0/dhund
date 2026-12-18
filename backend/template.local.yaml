@@ -30,6 +30,11 @@ Resources:
       Environment:
         Variables:
           DHUNDH_LOCAL_DATA_DIR: /var/task/data
+          DHUNDH_REPORTS_TABLE: dhundh-reports
+          DHUNDH_DYNAMODB_ENDPOINT: http://host.docker.internal:8000
+          AWS_ACCESS_KEY_ID: local
+          AWS_SECRET_ACCESS_KEY: local
+          AWS_DEFAULT_REGION: ap-southeast-2
       Events:
         Api:
           Type: HttpApi

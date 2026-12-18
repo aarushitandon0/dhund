@@ -527,6 +527,90 @@ def _backup_data_for(meta, graph, reset, stops_meta, stops_index):
     return data
 
 
+def report_context(graph, meta, reset_set):
+    """Cached mapping used to leave reported places out of a plan.
+
+    Uses the same city-wide merged place groups as the backup gap (same kind,
+    within 60 m, same or missing name). For every reset node, the groups of
+    counting stops within 100 m of that node (no nearest-stop fallback here:
+    a reset node stays a reset node only if a usable place is within 100 m).
+    """
+    reset = _reset_mask(graph, reset_set)
+    stops_meta = meta.get("stops") or []
+    sig = (id(graph), hash(bytes(reset)), id(stops_meta), len(stops_meta))
+    cache = meta.get("_report_ctx")
+    if isinstance(cache, dict) and cache.get("sig") == sig:
+        return cache["ctx"]
+    counting = [s for s in stops_meta if s.get("counts", True)]
+    stop_groups, group_keys = _place_groups(counting)
+    stop_key_to_group = {}
+    group_names = {}
+    for i, s in enumerate(counting):
+        key = _stop_key(s)
+        g = stop_groups[i]
+        stop_key_to_group[key] = g
+        if g not in group_names and _norm_place_name(s.get("name")):
+            group_names[g] = str(s["name"]).strip()
+    node_groups = {}
+    if counting:
+        stops_index = StopIndex(counting)
+        nodes = graph.nodes
+        for v, is_reset in enumerate(reset):
+            if not is_reset:
+                continue
+            lat, lon = nodes[v][0], nodes[v][1]
+            ids = stops_index.near_ids(lat, lon, STOPS_ALONG_M)
+            gs = tuple(sorted({stop_groups[sid] for sid in ids}))
+            if gs:
+                node_groups[v] = gs
+    ctx = {
+        "counting": counting,
+        "stop_groups": stop_groups,
+        "group_keys": group_keys,
+        "stop_key_to_group": stop_key_to_group,
+        "group_names": group_names,
+        "node_groups": node_groups,
+    }
+    meta["_report_ctx"] = {"sig": sig, "ctx": ctx}
+    return ctx
+
+
+def apply_closed_places(graph, meta, reset_set, closed_place_ids):
+    """Return (meta_for_plan, reset_set_for_plan, left_out_ids).
+
+    closed_place_ids are ids whose latest current report is closed or no_entry.
+    The merged place from the city-wide groups is removed once; a reset node
+    stays a reset node only if another usable place is within 100 m. With no
+    matching closed place, the original meta and reset_set are returned as is.
+    """
+    ids = [str(x) for x in (closed_place_ids or [])]
+    if not ids:
+        return meta, reset_set, []
+    ctx = report_context(graph, meta, reset_set)
+    closed_groups = set()
+    left_out = []
+    for pid in ids:
+        g = ctx["stop_key_to_group"].get(pid)
+        if g is None:
+            continue
+        if g not in closed_groups:
+            closed_groups.add(g)
+            left_out.append(pid)
+    if not closed_groups:
+        return meta, reset_set, []
+    usable = [
+        s for i, s in enumerate(ctx["counting"]) if ctx["stop_groups"][i] not in closed_groups
+    ]
+    new_meta = {k: v for k, v in meta.items() if k not in ("_backup_cache", "_report_ctx")}
+    new_meta["stops"] = usable
+    new_reset = [
+        v
+        for v, groups in ctx["node_groups"].items()
+        if any(g not in closed_groups for g in groups)
+    ]
+    return new_meta, new_reset, left_out
+
+
 def _merge_intervals(spans):
     """Sorted, merged [from_m, to_m] intervals (touching or overlapping merge)."""
     if not spans:

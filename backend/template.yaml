@@ -40,6 +40,24 @@ Resources:
         ThrottlingRateLimit: 5
         ThrottlingBurstLimit: 10
 
+  ReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      KeySchema:
+        - AttributeName: city
+          KeyType: HASH
+        - AttributeName: place_id
+          KeyType: RANGE
+      AttributeDefinitions:
+        - AttributeName: city
+          AttributeType: S
+        - AttributeName: place_id
+          AttributeType: S
+      TimeToLiveSpecification:
+        AttributeName: expiry
+        Enabled: true
+
   DhundhLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -61,9 +79,17 @@ Resources:
       Environment:
         Variables:
           DATA_BUCKET: !Ref DataBucket
+          DHUNDH_REPORTS_TABLE: !Ref ReportsTable
       Policies:
         - S3ReadPolicy:
             BucketName: !Ref DataBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !GetAtt ReportsTable.Arn
       Events:
         Api:
           Type: HttpApi

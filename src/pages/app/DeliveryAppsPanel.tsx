@@ -3,9 +3,65 @@ import type { ApiError, AppPlan, CityInfo, LatLon } from '../../data/api';
 import { roundCoord } from '../../data/api';
 import { formatClock, formatGap } from '../../data/dhundh';
 import fleetRaw from '../../data/fleet_policy.json';
+import pauseHistoryRaw from '../../data/pause_history.json';
+import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import type { FieldValue } from './PlaceField';
 
 const STEPS = [0, 2, 4, 6, 8, 10] as const;
+
+const PAUSE_STEPS = [
+  { value: 0, label: 'Off' },
+  { value: 50, label: '50 m' },
+  { value: 200, label: '200 m' },
+  { value: 500, label: '500 m' },
+  { value: 1000, label: '1 km' },
+] as const;
+
+interface PauseHistoryLimit {
+  under_hours: number;
+  mornings_affected: number;
+  dates: string[];
+}
+
+interface PauseHistoryCity {
+  station: string;
+  station_name: string;
+  hours_total: number;
+  hours_with_reading: number;
+  missing_hours: number;
+  mornings_total: number;
+  limits: Record<string, PauseHistoryLimit>;
+}
+
+interface PauseHistoryFile {
+  generated_at: string;
+  days: number;
+  hours_ist: number[];
+  limits_m: number[];
+  cities: Record<string, PauseHistoryCity>;
+}
+
+const pauseHistory = pauseHistoryRaw as unknown as PauseHistoryFile;
+
+function formatVisibility(m: number): string {
+  if (m >= 1000) {
+    const km = Number((m / 1000).toFixed(1));
+    return `${km} km`;
+  }
+  return `${Math.round(m)} m`;
+}
+
+/** ISO timestamp -> "6:30 PM" in India Standard Time. */
+function istClock(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const ist = new Date(ms + (5 * 60 + 30) * 60 * 1000);
+  const h24 = ist.getUTCHours();
+  const m = ist.getUTCMinutes();
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
 
 interface FleetLimit {
   changed: number;
@@ -67,8 +123,11 @@ export default function DeliveryAppsPanel({
   plan,
   loading,
   error,
+  onRetry,
   extraMinutes,
   onExtraMinutes,
+  pauseBelowM,
+  onPauseBelowM,
 }: {
   city: CityInfo;
   pickup: FieldValue | null;
@@ -77,15 +136,29 @@ export default function DeliveryAppsPanel({
   plan: AppPlan | null;
   loading: boolean;
   error: ApiError | null;
+  onRetry: () => void;
   extraMinutes: number;
   onExtraMinutes: (n: number) => void;
+  pauseBelowM: number;
+  onPauseBelowM: (n: number) => void;
 }) {
   const cityData = fleet.cities[city.id] ?? null;
   const limitData = cityData ? (cityData.limits[String(extraMinutes)] ?? null) : null;
   const rec = plan?.recommended ?? null;
+  const dispatch = plan?.dispatch ?? null;
   const stepIndex = Math.max(0, STEPS.indexOf(extraMinutes as (typeof STEPS)[number]));
+  const pauseStep = PAUSE_STEPS.find((p) => p.value === pauseBelowM) ?? PAUSE_STEPS[0];
+  const pauseCity = pauseHistory.cities[city.id] ?? null;
+  const pauseLimit = pauseBelowM > 0 && pauseCity ? (pauseCity.limits[String(pauseBelowM)] ?? null) : null;
 
-  const requestBody = {
+  const requestBody: {
+    city: string;
+    pickup: LatLon | null;
+    drop: LatLon | null;
+    definition: string;
+    max_extra_minutes: number;
+    pause_below_m?: number;
+  } = {
     city: city.id,
     pickup: pickup
       ? { lat: roundCoord(pickup.coord[1], 5), lon: roundCoord(pickup.coord[0], 5) }
@@ -93,7 +166,15 @@ export default function DeliveryAppsPanel({
     drop: drop ? { lat: roundCoord(drop.coord[1], 5), lon: roundCoord(drop.coord[0], 5) } : null,
     definition: plan?.definition ?? 'B',
     max_extra_minutes: extraMinutes,
-  } as { city: string; pickup: LatLon | null; drop: LatLon | null; definition: string; max_extra_minutes: number };
+  };
+  if (pauseBelowM > 0) requestBody.pause_below_m = pauseBelowM;
+  const responsePreview = rec
+    ? dispatch
+      ? { recommended: rec, dispatch }
+      : { recommended: rec }
+    : dispatch
+      ? { dispatch }
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -105,6 +186,66 @@ export default function DeliveryAppsPanel({
           The delivery app sends one limit. Dhundh answers with one route, before the rider leaves.
         </p>
       </div>
+
+      <section aria-label="Fog pause rule">
+        <span className="text-[15px] font-medium text-frost">
+          Hold new orders when measured visibility is under
+        </span>
+        <div className="mt-2 grid grid-cols-5 gap-1.5" role="group" aria-label="Fog pause limit">
+          {PAUSE_STEPS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              aria-pressed={pauseBelowM === p.value}
+              onClick={() => onPauseBelowM(p.value)}
+              className={`mono-num rounded-lg border px-1 text-[13px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky ${
+                pauseBelowM === p.value
+                  ? 'border-sky/60 bg-sky/15 text-sky'
+                  : 'border-white/10 text-mist hover:border-sky/40 hover:text-frost'
+              }`}
+              style={{ minHeight: 44 }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        {pauseBelowM > 0 && (
+          <div className="mt-2.5 flex flex-col gap-1.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-3 text-[13px] leading-snug">
+            {dispatch ? (
+              dispatch.status === 'unknown' ||
+              dispatch.visibility_m === null ||
+              !dispatch.observed_at ||
+              !dispatch.station_name ? (
+                <p className="text-frost">No recent airport report. The app should decide.</p>
+              ) : (
+                <p className="text-frost">
+                  Now: {formatVisibility(dispatch.visibility_m)} at {dispatch.station_name},{' '}
+                  {istClock(dispatch.observed_at)}.{' '}
+                  {dispatch.status === 'hold' ? 'New orders would be held.' : 'New orders can go out.'}
+                </p>
+              )
+            ) : loading ? (
+              <p role="status" className="text-mist/80">
+                Checking the latest airport report…
+              </p>
+            ) : (
+              <p className="text-frost">No recent airport report. The app should decide.</p>
+            )}
+            {pauseLimit && pauseCity && (
+              <p className="text-mist/80">
+                In the last {pauseHistory.days} days, {pauseLimit.under_hours} of {pauseCity.hours_total} hours between
+                5 and 9 AM were under {pauseStep.label} at this airport.
+                {pauseCity.missing_hours > 0
+                  ? ` Data was missing for ${pauseCity.missing_hours} of those hours.`
+                  : ''}
+              </p>
+            )}
+          </div>
+        )}
+        <p className="mt-2 text-[12px] leading-relaxed text-mist/70">
+          One airport reading for the whole city, not for each road. Riders should not lose pay for held time.
+        </p>
+      </section>
 
       <section aria-label="Extra minutes allowed">
         <label htmlFor="delivery-extra-slider" className="text-[15px] font-medium text-frost">
@@ -190,9 +331,13 @@ export default function DeliveryAppsPanel({
       <section aria-label="Current trip under the rule">
         <h3 className="mb-2 text-[15px] font-medium text-frost">This trip under the same rule</h3>
         {error ? (
-          <div role="alert" className="rounded-xl border border-gap/45 bg-gap/10 p-3.5">
-            <p className="text-[14px] text-frost">{error.message}</p>
-          </div>
+          isUnreachable(error) ? (
+            <ApiErrorCard onRetry={onRetry} />
+          ) : (
+            <div role="alert" className="rounded-xl border border-gap/45 bg-gap/10 p-3.5">
+              <p className="text-[14px] text-frost">{error.message}</p>
+            </div>
+          )
         ) : !pickup || !drop ? (
           <p className="text-[14px] text-mist/75">Pick a pickup and a drop to apply the rule.</p>
         ) : loading && !rec ? (
@@ -237,9 +382,9 @@ export default function DeliveryAppsPanel({
             {JSON.stringify(requestBody, null, 2)}
           </pre>
           <div className="mono-label text-[12px] text-mist/70">Response · recommended</div>
-          {rec ? (
+          {responsePreview ? (
             <pre className="overflow-x-auto rounded-lg border border-white/8 bg-night/70 p-2.5 text-[12px] leading-relaxed text-mist">
-              {JSON.stringify({ recommended: rec }, null, 2)}
+              {JSON.stringify(responsePreview, null, 2)}
             </pre>
           ) : (
             <p className="text-[12px] text-mist/70">The answer appears here when the router replies.</p>

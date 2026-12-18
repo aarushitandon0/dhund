@@ -12,6 +12,71 @@ Prerequisites on Windows:
 
 All commands below run in **PowerShell from the repository root**.
 
+## One command (Windows PowerShell 5.1)
+
+With Docker Desktop running, one script does the whole local start:
+
+```powershell
+.\scripts\start-demo.ps1
+```
+
+Or, if script execution is blocked on your machine:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
+```
+
+It checks Docker and the tools, starts DynamoDB Local (`amazon/dynamodb-local`, container
+`dhundh-dynamodb-local`, port 8000) and creates the `dhundh-reports` table, builds the local data
+and the SAM app, starts `sam local` on port 3001 in its own window, waits up to 3 minutes for
+`/health` to report runtime `sam-local`, warms up `/plan` for Delhi and Lucknow, sets
+`VITE_API_URL` only for the Vite process it starts, starts Vite with `strictPort` on 5173 (or
+4173 if 5173 is taken) and opens `/app` in the browser.
+
+- If port 3001 is already running Dhundh, the script reuses it; if another program has it, the
+  script says which program and stops.
+- It never stops a process it did not start. Each server has its own window; press `Ctrl+C` in
+  that window to stop it.
+
+The manual steps below do the same thing by hand.
+
+## DynamoDB Local (rider reports)
+
+Rider reports use Amazon DynamoDB. Locally the same code talks to DynamoDB Local, the official
+`amazon/dynamodb-local` Docker image, with obviously fake credentials in
+`backend/template.local.yaml` (`AWS_ACCESS_KEY_ID=local`, `AWS_SECRET_ACCESS_KEY=local`) and
+`DHUNDH_DYNAMODB_ENDPOINT=http://host.docker.internal:8000`. The Lambda container reaches
+DynamoDB Local on the host through `host.docker.internal` (Docker Desktop on Windows).
+
+The one-command script does all of this. By hand:
+
+```powershell
+docker run -d --name dhundh-dynamodb-local -p 8000:8000 amazon/dynamodb-local
+python backend/scripts/create_local_reports_table.py
+```
+
+`create_local_reports_table.py` uses only the Python standard library, creates the table
+`dhundh-reports` (on-demand billing, keys `city` and `place_id`, time-to-live on `expiry`) and
+can be run more than once. With no table configured (`DHUNDH_REPORTS_TABLE` unset) reports are
+off and the API works as before. `/health` lists `"reports"` in `features` only when the table
+answers. The local table is in-memory inside the container; remove the container to start with
+zero reports.
+
+Check the report routes from a second PowerShell window:
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:3001/reports?city=lucknow"
+$report = '{"city":"lucknow","place_id":"node/123","status":"closed"}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3001/reports -ContentType 'application/json' -Body $report
+```
+
+The pause rule is an optional field on the same `/plan` call:
+
+```powershell
+$body = '{"city":"lucknow","pickup":{"lat":26.8467,"lon":80.9462},"drop":{"lat":26.876,"lon":80.927},"definition":"B","pause_below_m":200}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3001/plan -ContentType 'application/json' -Body $body
+```
+
 ## 1. Fill the local build folder and build
 
 ```powershell

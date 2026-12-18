@@ -20,11 +20,13 @@ import base64
 import datetime
 import json
 import logging
+import math
 import os
 import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
 
 import boto3
@@ -35,9 +37,17 @@ for _p in (HERE, BACKEND_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from dhundh import report_store  # noqa: E402
 from dhundh.graph import load_graph  # noqa: E402
 from dhundh.metar import parse_metar_raw  # noqa: E402
-from dhundh.plan import InvalidInputError, PlanError, plan  # noqa: E402
+from dhundh.plan import (  # noqa: E402
+    InvalidInputError,
+    PlanError,
+    _norm_place_name,
+    _stop_key,
+    apply_closed_places,
+    plan,
+)
 
 REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "ap-southeast-2"
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
@@ -47,6 +57,9 @@ LOCAL_CITY_DIRS = {"delhi": "delhi_full", "lucknow": "lucknow_full"}
 CITY_IDS = ("delhi", "lucknow")
 MAX_BODY_BYTES = 4096
 MAX_TRIP_M = 8000
+PAUSE_LIMITS = (50, 200, 500, 1000)
+DISPATCH_MAX_AGE_S = 90 * 60
+REPORTS_READ_TIMEOUT_S = 1.0
 
 CITY_FILES = (
     "graph.json.gz",
@@ -85,6 +98,7 @@ _cities = {}
 _served = set()
 _conditions_cache = {}
 _p_available_cache = {}
+_place_ids_cache = {}
 
 
 def _s3():
@@ -385,7 +399,72 @@ def _handle_conditions(event):
     return _json(200, payload)
 
 
-def _handle_plan(event, req_id):
+def _run_with_timeout(fn, timeout_s):
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(fn)
+    try:
+        return future.result(timeout=timeout_s)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _reports_available():
+    """True only when reports storage is configured and answers a small query."""
+    if not report_store.configured():
+        return False
+    try:
+        _run_with_timeout(lambda: report_store.list_reports("delhi"), REPORTS_READ_TIMEOUT_S)
+        return True
+    except Exception:  # noqa: BLE001 - storage down or table missing
+        return False
+
+
+def _place_ids(city):
+    """All mapped place ids in a city (definitions A, B and P when present)."""
+    if city in _place_ids_cache:
+        return _place_ids_cache[city]
+    paths = _ensure_files(city, ("stops.geojson",))
+    stops = _parse_stops(paths["stops.geojson"])
+    if _p_available(city):
+        try:
+            ppaths = _ensure_files(city, ("stops_P.geojson",))
+            stops = stops + _parse_stops(ppaths["stops_P.geojson"])
+        except Exception:  # noqa: BLE001 - P stops are optional
+            pass
+    ids = {_stop_key(s) for s in stops}
+    _place_ids_cache[city] = ids
+    return ids
+
+
+def _dispatch_for(city, limit):
+    """Fog pause rule for one limit; never changes the routes."""
+    try:
+        cond = _conditions_for(city)
+    except Exception:  # noqa: BLE001 - never a 500 for conditions
+        cond = _null_conditions()
+    vis = cond.get("visibility_m")
+    obs = cond.get("observed_at")
+    status = "unknown"
+    if isinstance(vis, (int, float)) and not isinstance(vis, bool) and isinstance(obs, str) and obs:
+        try:
+            dt = datetime.datetime.fromisoformat(obs.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            age = (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds()
+            if age <= DISPATCH_MAX_AGE_S:
+                status = "hold" if float(vis) < limit else "go"
+        except ValueError:
+            status = "unknown"
+    return {
+        "status": status,
+        "pause_below_m": limit,
+        "visibility_m": vis,
+        "station_name": cond.get("station_name"),
+        "observed_at": obs,
+    }
+
+
+def _json_body(event):
     body = event.get("body")
     if body is None:
         raise InvalidInputError("request body is required")
@@ -404,6 +483,55 @@ def _handle_plan(event, req_id):
         raise InvalidInputError("request body must be valid JSON") from exc
     if not isinstance(data, dict):
         raise InvalidInputError("request body must be a JSON object")
+    return data
+
+
+def _handle_reports_get(event):
+    city = _query_param(event, "city")
+    if not isinstance(city, str) or city not in CITY_IDS:
+        return _error(400, "invalid_request", "city must be one of: delhi, lucknow")
+    if not report_store.configured():
+        return _error(503, "reports_unavailable", "reports are not enabled")
+    try:
+        reports = report_store.list_reports(city)
+    except report_store.ReportStorageError:
+        return _error(503, "reports_unavailable", "reports storage is not available")
+    return _json(200, {"city": city, "reports": reports})
+
+
+def _handle_reports_post(event):
+    data = _json_body(event)
+    allowed = {"city", "place_id", "status"}
+    extra = sorted(set(data.keys()) - allowed)
+    if extra:
+        raise InvalidInputError(f"unexpected field: {extra[0]}")
+    for field in ("city", "place_id", "status"):
+        if field not in data:
+            raise InvalidInputError(f"{field} is required")
+        if not isinstance(data[field], str) or not data[field].strip():
+            raise InvalidInputError(f"{field} must be a non-empty string")
+    city = data["city"]
+    place_id = data["place_id"]
+    status = data["status"]
+    if status not in report_store.VALID_STATUSES:
+        raise InvalidInputError("status must be open, closed or no_entry")
+    if city not in CITY_IDS:
+        return _error(404, "unknown_city", f"no city called {city}; choose one of: {', '.join(CITY_IDS)}")
+    if place_id not in _place_ids(city):
+        raise InvalidInputError("place_id is not a mapped place in this city")
+    if not report_store.configured():
+        return _error(503, "reports_unavailable", "reports are not enabled")
+    try:
+        saved = report_store.save_report(city, place_id, status)
+    except report_store.RepeatReportError:
+        return _error(409, "repeat_report", "a report for this place was sent less than 30 seconds ago")
+    except report_store.ReportStorageError:
+        return _error(503, "reports_unavailable", "reports storage is not available")
+    return _json(200, {"city": city, **saved})
+
+
+def _handle_plan(event, req_id):
+    data = _json_body(event)
 
     city = data.get("city")
     if not isinstance(city, str) or not city:
@@ -417,6 +545,17 @@ def _handle_plan(event, req_id):
     max_extra = data.get("max_extra_minutes") if "max_extra_minutes" in data else None
     if "max_extra_minutes" in data and max_extra is None:
         raise InvalidInputError("max_extra_minutes must be a number from 0 to 15")
+    pause_below = None
+    if "pause_below_m" in data:
+        value = data.get("pause_below_m")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value not in PAUSE_LIMITS
+        ):
+            raise InvalidInputError("pause_below_m must be one of 50, 200, 500 or 1000")
+        pause_below = int(value)
     if city not in CITY_IDS:
         return _error(404, "unknown_city", f"no city called {city}; choose one of: {', '.join(CITY_IDS)}")
 
@@ -429,11 +568,31 @@ def _handle_plan(event, req_id):
     else:
         resets = entry["resets"][definition]
     meta = _plan_meta(entry, definition)
+    reports = []
+    reports_unavailable = False
+    if report_store.configured():
+        try:
+            reports = _run_with_timeout(
+                lambda: report_store.list_reports(city), REPORTS_READ_TIMEOUT_S
+            )
+        except Exception:  # noqa: BLE001 - plan without reports when storage fails or is slow
+            reports = []
+            reports_unavailable = True
+    reports_by_id = {r["place_id"]: r for r in reports if isinstance(r, dict) and r.get("place_id")}
+    closed_ids = sorted(
+        pid for pid, rec in reports_by_id.items() if rec.get("status") in ("closed", "no_entry")
+    )
+    plan_meta, plan_resets = meta, resets
+    left_out_ids = []
+    if closed_ids:
+        plan_meta, plan_resets, left_out_ids = apply_closed_places(
+            entry["graph"], meta, resets, closed_ids
+        )
     t_plan = time.perf_counter()
     result = plan(
         entry["graph"],
-        meta,
-        resets,
+        plan_meta,
+        plan_resets,
         data["pickup"],
         data["drop"],
         max_trip_m=meta.get("max_trip_m", MAX_TRIP_M),
@@ -442,6 +601,28 @@ def _handle_plan(event, req_id):
     computed_ms = _elapsed_ms(t_plan)
     result["computed_ms"] = computed_ms
     result["cold_start"] = cold
+    stop_names = {}
+    for stop in meta.get("stops") or []:
+        key = _stop_key(stop)
+        if key not in stop_names:
+            name = stop.get("name")
+            stop_names[key] = str(name).strip() if _norm_place_name(name) else None
+    places_left_out = []
+    for pid in left_out_ids:
+        rec = reports_by_id.get(pid) or {}
+        places_left_out.append(
+            {
+                "id": pid,
+                "name": stop_names.get(pid),
+                "status": rec.get("status"),
+                "time": rec.get("time"),
+            }
+        )
+    result["places_left_out"] = places_left_out
+    if reports_unavailable:
+        result["reports_unavailable"] = True
+    if pause_below is not None:
+        result["dispatch"] = _dispatch_for(city, pause_below)
     logger.info(
         "plan ok city=%s definition=%s straight_m=%s computed_ms=%s cold_start=%s request_id=%s",
         city, definition, result.get("straight_line_m"), computed_ms, cold, req_id,
@@ -490,7 +671,7 @@ def handler(event, context):
                 "ok": True,
                 "region": REGION,
                 "cities_loaded": sorted(_cities.keys()),
-                "features": ["conditions"],
+                "features": (["conditions"] + (["reports"] if _reports_available() else [])),
                 "computed_ms": _elapsed_ms(t0),
                 "cold_start": _mark_cold("_warm"),
             }
@@ -510,7 +691,11 @@ def handler(event, context):
             )
         if raw_path == "/plan" and method == "POST":
             return _handle_plan(event, req_id)
-        if raw_path in ("/health", "/cities", "/plan", "/conditions"):
+        if raw_path == "/reports" and method == "GET":
+            return _handle_reports_get(event)
+        if raw_path == "/reports" and method == "POST":
+            return _handle_reports_post(event)
+        if raw_path in ("/health", "/cities", "/plan", "/conditions", "/reports"):
             return _error(405, "method_not_allowed", f"{method} is not allowed on {raw_path}")
         return _error(404, "not_found", f"no route {raw_path}")
     except PlanError as exc:

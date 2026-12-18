@@ -1,0 +1,119 @@
+{
+  "generated_at": "2026-12-18T15:23:29Z",
+  "days": 14,
+  "hours_ist": [
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "limits_m": [
+    50,
+    200,
+    500,
+    1000
+  ],
+  "cities": {
+    "delhi": {
+      "station": "VIDP",
+      "station_name": "Delhi airport (Palam)",
+      "metar_chunks": [
+        144,
+        144,
+        144,
+        144,
+        144
+      ],
+      "metar_reports": 720,
+      "hours_total": 70,
+      "hours_with_reading": 70,
+      "missing_hours": 0,
+      "mornings_total": 14,
+      "limits": {
+        "50": {
+          "under_hours": 0,
+          "mornings_affected": 0,
+          "dates": []
+        },
+        "200": {
+          "under_hours": 0,
+          "mornings_affected": 0,
+          "dates": []
+        },
+        "500": {
+          "under_hours": 1,
+          "mornings_affected": 1,
+          "dates": [
+            "2026-12-13"
+          ]
+        },
+        "1000": {
+          "under_hours": 8,
+          "mornings_affected": 4,
+          "dates": [
+            "2026-12-12",
+            "2026-12-13",
+            "2026-12-14",
+            "2026-12-17"
+          ]
+        }
+      }
+    },
+    "lucknow": {
+      "station": "VILK",
+      "station_name": "Lucknow airport",
+      "metar_chunks": [
+        143,
+        144,
+        144,
+        144,
+        144
+      ],
+      "metar_reports": 719,
+      "hours_total": 70,
+      "hours_with_reading": 70,
+      "missing_hours": 0,
+      "mornings_total": 14,
+      "limits": {
+        "50": {
+          "under_hours": 0,
+          "mornings_affected": 0,
+          "dates": []
+        },
+        "200": {
+          "under_hours": 7,
+          "mornings_affected": 3,
+          "dates": [
+            "2026-12-15",
+            "2026-12-17",
+            "2026-12-18"
+          ]
+        },
+        "500": {
+          "under_hours": 17,
+          "mornings_affected": 4,
+          "dates": [
+            "2026-12-15",
+            "2026-12-16",
+            "2026-12-17",
+            "2026-12-18"
+          ]
+        },
+        "1000": {
+          "under_hours": 22,
+          "mornings_affected": 7,
+          "dates": [
+            "2026-12-05",
+            "2026-12-11",
+            "2026-12-14",
+            "2026-12-15",
+            "2026-12-16",
+            "2026-12-17",
+            "2026-12-18"
+          ]
+        }
+      }
+    }
+  }
+}

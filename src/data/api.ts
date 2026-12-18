@@ -153,6 +153,27 @@ export interface WireRecommended {
   changed: boolean;
 }
 
+export interface WireLeftOutPlace {
+  id: string;
+  name: string | null;
+  status: string;
+  time: string;
+}
+
+export interface WireDispatch {
+  status: string;
+  pause_below_m: number;
+  visibility_m: number | null;
+  station_name: string | null;
+  observed_at: string | null;
+}
+
+export interface WireReport {
+  place_id: string;
+  status: string;
+  time: string;
+}
+
 export interface WirePlan {
   city: string;
   definition: string;
@@ -169,6 +190,9 @@ export interface WirePlan {
   backup_routes?: WireBackupRoute[];
   backup_partial?: boolean;
   recommended?: WireRecommended;
+  places_left_out?: WireLeftOutPlace[];
+  reports_unavailable?: boolean;
+  dispatch?: WireDispatch | null;
   computed_ms: number;
   cold_start: boolean;
 }
@@ -371,9 +395,22 @@ export interface LatLon {
 const PLAN_CACHE_LIMIT = 20;
 const planCache = new Map<string, WirePlan>();
 
-function planKey(city: string, pickup: LatLon, drop: LatLon, definition: string, maxExtraMinutes?: number): string {
+function planKey(
+  city: string,
+  pickup: LatLon,
+  drop: LatLon,
+  definition: string,
+  maxExtraMinutes?: number,
+  pauseBelowM?: number,
+): string {
   const extra = maxExtraMinutes === undefined ? '' : `:mx${maxExtraMinutes}`;
-  return `${city}:${definition}:${pickup.lat.toFixed(5)},${pickup.lon.toFixed(5)}:${drop.lat.toFixed(5)},${drop.lon.toFixed(5)}${extra}`;
+  const pause = pauseBelowM === undefined ? '' : `:pb${pauseBelowM}`;
+  return `${city}:${definition}:${pickup.lat.toFixed(5)},${pickup.lon.toFixed(5)}:${drop.lat.toFixed(5)},${drop.lon.toFixed(5)}${extra}${pause}`;
+}
+
+/** Forget cached plans (e.g. after a report changes what the router should return). */
+export function clearPlanCache(): void {
+  planCache.clear();
 }
 
 /** Wire-format POST /plan. Coordinates are rounded to 5 decimals before leaving the browser. */
@@ -383,13 +420,14 @@ export async function getPlan(
   drop: LatLon,
   definition: 'A' | 'B' | 'P' = 'B',
   maxExtraMinutes?: number,
+  pauseBelowM?: number,
 ): Promise<WirePlan> {
   const p = { lat: roundCoord(pickup.lat, 5), lon: roundCoord(pickup.lon, 5) };
   const d = { lat: roundCoord(drop.lat, 5), lon: roundCoord(drop.lon, 5) };
   if (![p.lat, p.lon, d.lat, d.lon].every(Number.isFinite)) {
     throw new ApiError('invalid_request');
   }
-  const key = planKey(city, p, d, definition, maxExtraMinutes);
+  const key = planKey(city, p, d, definition, maxExtraMinutes, pauseBelowM);
   const hit = planCache.get(key);
   if (hit) {
     planCache.delete(key);
@@ -398,6 +436,7 @@ export async function getPlan(
   }
   const body: Record<string, unknown> = { city, pickup: p, drop: d, definition };
   if (maxExtraMinutes !== undefined) body.max_extra_minutes = maxExtraMinutes;
+  if (pauseBelowM !== undefined) body.pause_below_m = pauseBelowM;
   const wire = await fetchJson<WirePlan>('/plan', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -410,6 +449,36 @@ export async function getPlan(
     planCache.delete(oldest);
   }
   return wire;
+}
+
+// ---------------------------------------------------------------------------
+// Rider reports
+// ---------------------------------------------------------------------------
+
+export async function getReports(city: string): Promise<WireReport[]> {
+  const res = await fetchJson<{ city: string; reports: WireReport[] }>(
+    `/reports?city=${encodeURIComponent(city)}`,
+    { method: 'GET', headers: { accept: 'application/json' } },
+    5000,
+  );
+  return Array.isArray(res.reports) ? res.reports : [];
+}
+
+export async function postReport(
+  city: string,
+  placeId: string,
+  status: 'open' | 'closed' | 'no_entry',
+): Promise<WireReport> {
+  const res = await fetchJson<{ city: string; place_id: string; status: string; time: string }>(
+    '/reports',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ city, place_id: placeId, status }),
+    },
+    5000,
+  );
+  return { place_id: res.place_id, status: res.status, time: res.time };
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +550,13 @@ export interface PlanOption {
   corridorUsedKm: number | null;
 }
 
+export interface LeftOutPlace {
+  id: string;
+  name: string | null;
+  status: string;
+  time: string;
+}
+
 export interface AppPlan {
   city: string;
   cityName: string;
@@ -498,6 +574,9 @@ export interface AppPlan {
   backupRoutes: PlanBackupRoute[];
   backupPartial: boolean;
   recommended: WireRecommended | null;
+  placesLeftOut: LeftOutPlace[];
+  reportsUnavailable: boolean;
+  dispatch: WireDispatch | null;
   computedMs: number;
   coldStart: boolean;
 }
@@ -675,6 +754,14 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     backupRoutes,
     backupPartial: Boolean(wire.backup_partial),
     recommended: wire.recommended ?? null,
+    placesLeftOut: (wire.places_left_out ?? []).map((p) => ({
+      id: p.id,
+      name: p.name ?? null,
+      status: p.status,
+      time: p.time,
+    })),
+    reportsUnavailable: Boolean(wire.reports_unavailable),
+    dispatch: wire.dispatch ?? null,
     computedMs: wire.computed_ms,
     coldStart: Boolean(wire.cold_start),
   };

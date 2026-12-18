@@ -1,4 +1,5 @@
-import type { ApiError, AppPlan, CityInfo, GapSelection, PlanPlace } from '../../data/api';
+import { useState } from 'react';
+import type { ApiError, AppPlan, CityInfo, GapSelection, PlanPlace, WireReport } from '../../data/api';
 import {
   buildPaths,
   defaultSelection,
@@ -10,6 +11,7 @@ import {
   selectRoute,
 } from '../../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
+import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import ConditionsBlock from './ConditionsBlock';
 import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
 import PathList from './PathList';
@@ -57,6 +59,94 @@ interface PlannerPanelProps {
   closedPlaceId: string | null;
   onClosePlace: (id: string | null) => void;
   previewGapM: number | null;
+  reportsEnabled: boolean;
+  reports: Record<string, WireReport>;
+  onReport: (place: ReportTarget, status: 'open' | 'closed' | 'no_entry') => void;
+}
+
+export interface ReportTarget {
+  id: string;
+  name: string | null;
+  coord?: [number, number];
+}
+
+function reportStatusLabel(status: string): string {
+  if (status === 'closed') return 'closed';
+  if (status === 'no_entry') return 'could not enter';
+  if (status === 'open') return 'open';
+  return status;
+}
+
+function timeAgo(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'just now';
+  const mins = Math.max(1, Math.floor((Date.now() - ms) / 60000));
+  return `${mins} min ago`;
+}
+
+function LeftOutLine({
+  places,
+  reportsEnabled,
+  onReport,
+}: {
+  places: AppPlan['placesLeftOut'];
+  reportsEnabled: boolean;
+  onReport: (place: ReportTarget, status: 'open' | 'closed' | 'no_entry') => void;
+}) {
+  const [reportingId, setReportingId] = useState<string | null>(null);
+  if (places.length === 0) return null;
+  const line =
+    places.length === 1
+      ? `1 place left out: ${places[0].name ?? 'Unnamed place'}, reported ${reportStatusLabel(places[0].status)} ${timeAgo(places[0].time)}.`
+      : `${places.length} places left out: ${places
+          .map((p) => `${p.name ?? 'Unnamed place'}, reported ${reportStatusLabel(p.status)} ${timeAgo(p.time)}`)
+          .join('; ')}.`;
+  return (
+    <div role="status" className="rounded-xl border border-gap/35 bg-gap/10 px-3.5 py-2.5 text-[13px] leading-snug text-frost">
+      <p>{line}</p>
+      {reportsEnabled && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {places.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-expanded={reportingId === p.id}
+                onClick={() => setReportingId(reportingId === p.id ? null : p.id)}
+                className="rounded-lg border border-white/20 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/60 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+                style={{ minHeight: 36 }}
+              >
+                Report
+              </button>
+              {reportingId === p.id && (
+                <>
+                  {(
+                    [
+                      ['open', 'Open'],
+                      ['closed', 'Closed'],
+                      ['no_entry', 'Could not enter'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => {
+                        setReportingId(null);
+                        onReport({ id: p.id, name: p.name }, value);
+                      }}
+                      className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-frost transition-colors duration-200 hover:border-sky/60 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+                      style={{ minHeight: 36 }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function kindName(kind: string): string {
@@ -178,13 +268,20 @@ function PlacesPreview({
   onClosePlace,
   worstPlaceId,
   previewGapM,
+  reportsEnabled,
+  reports,
+  onReport,
 }: {
   places: PlanPlace[];
   closedPlaceId: string | null;
   onClosePlace: (id: string | null) => void;
   worstPlaceId: string | null;
   previewGapM: number | null;
+  reportsEnabled: boolean;
+  reports: Record<string, WireReport>;
+  onReport: (place: ReportTarget, status: 'open' | 'closed' | 'no_entry') => void;
 }) {
+  const [reportingId, setReportingId] = useState<string | null>(null);
   const closed = closedPlaceId ? places.find((p) => p.id === closedPlaceId) : undefined;
   const canCloseWorst = worstPlaceId !== null && places.some((p) => p.id === worstPlaceId);
   return (
@@ -208,10 +305,12 @@ function PlacesPreview({
         <ul className="flex flex-col gap-1.5">
           {places.map((p) => {
             const isClosed = p.id === closedPlaceId;
+            const report = reportsEnabled ? reports[p.id] : undefined;
+            const reporting = reportingId === p.id;
             return (
               <li
                 key={p.id}
-                className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 ${
+                className={`flex flex-col gap-2 rounded-lg border px-2.5 py-2 ${
                   isClosed ? 'border-white/10 bg-white/[0.02]' : 'border-white/8'
                 }`}
               >
@@ -226,19 +325,61 @@ function PlacesPreview({
                     · {kindName(p.kind)} · {Math.round(p.atM)} m
                   </span>
                 </span>
-                <button
-                  type="button"
-                  aria-pressed={isClosed}
-                  onClick={() => onClosePlace(isClosed ? null : p.id)}
-                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[12px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky ${
-                    isClosed
-                      ? 'border-sky/50 text-sky'
-                      : 'border-white/15 text-mist hover:border-sky/50 hover:text-frost'
-                  }`}
-                  style={{ minHeight: 36 }}
-                >
-                  {isClosed ? 'Undo' : "Pretend it's closed"}
-                </button>
+                {reportsEnabled && report && report.status === 'open' && (
+                  <span className="mono-num text-[12px] text-sky">
+                    Reported open {timeAgo(report.time)}
+                  </span>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {reportsEnabled && (
+                    <button
+                      type="button"
+                      aria-expanded={reporting}
+                      onClick={() => setReportingId(reporting ? null : p.id)}
+                      className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/50 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+                      style={{ minHeight: 36 }}
+                    >
+                      Report
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-pressed={isClosed}
+                    onClick={() => onClosePlace(isClosed ? null : p.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[12px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky ${
+                      isClosed
+                        ? 'border-sky/50 text-sky'
+                        : 'border-white/15 text-mist hover:border-sky/50 hover:text-frost'
+                    }`}
+                    style={{ minHeight: 36 }}
+                  >
+                    {isClosed ? 'Undo' : "Pretend it's closed"}
+                  </button>
+                </div>
+                {reporting && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] p-2">
+                    {(
+                      [
+                        ['open', 'Open'],
+                        ['closed', 'Closed'],
+                        ['no_entry', 'Could not enter'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => {
+                          setReportingId(null);
+                          onReport(p, value);
+                        }}
+                        className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-frost transition-colors duration-200 hover:border-sky/60 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+                        style={{ minHeight: 36 }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </li>
             );
           })}
@@ -250,6 +391,20 @@ function PlacesPreview({
         </p>
       )}
       <p className="mt-2 text-[12px] leading-relaxed text-mist/70">This checks one closed place at a time, not several.</p>
+      {reportsEnabled && (
+        <>
+          <p className="mt-2 text-[12px] leading-relaxed text-mist/75">
+            Report before or after a ride, never while riding.
+          </p>
+          <p className="mt-1 text-[12px] leading-relaxed text-mist/70">
+            Pretend it&rsquo;s closed is a private preview on this screen only. A report is shared and changes the next
+            plan.
+          </p>
+          <p className="mt-1 text-[12px] leading-relaxed text-mist/60">
+            Reports are not verified. A real launch would need rider sign-in.
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -286,6 +441,9 @@ export default function PlannerPanel({
   closedPlaceId,
   onClosePlace,
   previewGapM,
+  reportsEnabled,
+  reports,
+  onReport,
 }: PlannerPanelProps) {
   const sel = plan ? selectRoute(plan, gapSel) : null;
   const paths = plan ? buildPaths(plan) : [];
@@ -349,20 +507,23 @@ export default function PlannerPanel({
       {plan && <ConditionsBlock city={city} conditionsFeature={conditionsFeature} />}
 
       {/* plan status / error */}
-      {error && (
-        <div role="alert" className="rounded-xl border border-gap/45 bg-gap/10 p-3.5">
-          <div className="mono-label text-[12px] text-gap">Could not plan this trip</div>
-          <p className="mt-1.5 text-[15px] leading-snug text-frost">{error.message}</p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="mt-2.5 inline-flex items-center rounded-lg border border-white/20 px-3 text-[14px] text-frost hover:border-sky/60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-            style={{ minHeight: 44 }}
-          >
-            Try again
-          </button>
-        </div>
-      )}
+      {error &&
+        (isUnreachable(error) ? (
+          <ApiErrorCard onRetry={onRetry} />
+        ) : (
+          <div role="alert" className="rounded-xl border border-gap/45 bg-gap/10 p-3.5">
+            <div className="mono-label text-[12px] text-gap">Could not plan this trip</div>
+            <p className="mt-1.5 text-[15px] leading-snug text-frost">{error.message}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-2.5 inline-flex items-center rounded-lg border border-white/20 px-3 text-[14px] text-frost hover:border-sky/60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+              style={{ minHeight: 44 }}
+            >
+              Try again
+            </button>
+          </div>
+        ))}
       {loading && (
         <div role="status" className="flex items-center gap-2 text-[14px] text-mist/80">
           <span className="blink-square" aria-hidden="true" />
@@ -503,6 +664,8 @@ export default function PlannerPanel({
             </div>
           </section>
 
+          <LeftOutLine places={plan.placesLeftOut} reportsEnabled={reportsEnabled} onReport={onReport} />
+
           {/* B4: pretend one place is closed (preview only, from place_spans) */}
           {selectedPath &&
             selectedPath.route.backupGapM !== null &&
@@ -514,6 +677,9 @@ export default function PlannerPanel({
                 onClosePlace={onClosePlace}
                 worstPlaceId={selectedPath.route.backupWorstPlaceId}
                 previewGapM={previewGapM}
+                reportsEnabled={reportsEnabled}
+                reports={reports}
+                onReport={onReport}
               />
             )}
         </>

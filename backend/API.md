@@ -43,8 +43,10 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 `cities_loaded` lists the cities whose graph is loaded in this Lambda execution environment
 (Delhi is loaded at module level; Lucknow loads lazily on its first request).
 `features` lists optional routes the deployment supports; `"conditions"` means `GET /conditions`
-exists. Clients must call `/conditions` only when it is listed, because older deployments do not
-have it (and do not have the `features` field at all).
+exists, and `"reports"` means reports storage is configured and working (`GET /reports`,
+`POST /reports`, and reports left out of `/plan`). Clients must call `/conditions` or `/reports`
+only when listed, because older deployments do not have them (and do not have the `features`
+field at all). `"reports"` is omitted when the table is not configured or cannot be reached.
 When the handler runs under `sam local` (`AWS_SAM_LOCAL=true`), the response also has
 `"runtime": "sam-local"`. The field is absent otherwise. The `region` value under `sam local` can
 look like a real region, so clients must check `runtime` first.
@@ -91,7 +93,8 @@ Request body (at most 4 KB):
   "pickup": { "lat": 26.8467, "lon": 80.9462 },
   "drop": { "lat": 26.876, "lon": 80.927 },
   "definition": "B",
-  "max_extra_minutes": 6
+  "max_extra_minutes": 6,
+  "pause_below_m": 200
 }
 ```
 
@@ -103,6 +106,9 @@ Request body (at most 4 KB):
 - `max_extra_minutes`: optional, a number from `0` to `15` (inclusive). Any other value (a string,
   boolean, `null`, or a number outside that range) returns `400 invalid_request`. When present,
   the response adds `recommended` (see below).
+- `pause_below_m`: optional, one of `50`, `200`, `500` or `1000` (metres). Any other value returns
+  `400 invalid_request`. When present, the response adds `dispatch` (see below). It never changes
+  the routes.
 - Each point must be inside the city's bounding box and within 300 m of a mapped road.
 - Straight-line pickup-to-drop distance must be at most 8,000 m.
 
@@ -262,6 +268,22 @@ Fields:
   when it reuses an earlier route it reports that route's corridor). An option's own search
   only tries 2 km then 4 km, so `null` on an option only happens when it reuses a `fastest`
   route that itself fell back to no corridor.
+- `places_left_out`: always present; `[]` when there are none. Each item is
+  `{ "id", "name", "status", "time" }` for a place whose latest current rider report is `closed`
+  or `no_entry`, so it was treated as not there for this plan. The merged place (same kind,
+  within 60 m, same or missing name) is left out once; a reset node stays a reset node only if
+  another usable place is within 100 m. The gap, places, spots, backup gap and recommended route
+  all use the smaller reset set and stop list. Reports count for 3 hours; the latest report for a
+  place wins, so a later `open` cancels a `closed`. `name` is `null` for an unnamed place.
+- `reports_unavailable`: present and `true` only when reports storage is configured but reading
+  reports failed or took over 1 second; the plan is then made without reports. Absent otherwise.
+- `dispatch`: present only when the request had `pause_below_m`. It is
+  `{ "status": "hold" | "go" | "unknown", "pause_below_m": 200, "visibility_m": 2500,
+  "station_name": "Lucknow airport", "observed_at": "2026-12-18T12:30:00Z" }`. `hold` when the
+  latest measured airport visibility is under the limit, `go` when it is not (exactly the limit
+  is `go`), `unknown` when there is no report or the report is over 90 minutes old. The measured
+  value, station name and time are included (null when there is no report). It never changes the
+  routes.
 - `computed_ms`: time spent planning the request in milliseconds (not data loading).
 - `cold_start`: `true` on the first request for that city handled by this Lambda execution
   environment (includes loading the city data into `/tmp/<city>/`).
@@ -299,14 +321,52 @@ On any upstream failure the route returns HTTP 200 with every field `null` (neve
 - This cannot compare roads or paths: METAR is one point, and air quality (modelled by CAMS via
   Open-Meteo in the browser) is pollution, not fog.
 
+## `GET /reports?city=delhi|lucknow`
+
+Returns the latest current report for each place in the city (reports count for 3 hours; the
+check is in code as well as DynamoDB time-to-live). `city` must be `delhi` or `lucknow`, else
+`400 invalid_request`. When reports storage is not configured or cannot be read, returns
+`503 reports_unavailable`.
+
+```json
+{
+  "city": "lucknow",
+  "reports": [
+    { "place_id": "node/123", "status": "closed", "time": "2026-12-18T12:30:00Z" }
+  ]
+}
+```
+
+`status` is `open`, `closed` or `no_entry`. The stored item holds only `city`, `place_id`,
+`status`, `time` and `expiry`; no name, phone, location, address or device id is stored.
+
+## `POST /reports`
+
+Request body (at most 4 KB, exactly these three fields; any other field is an error):
+
+```json
+{ "city": "lucknow", "place_id": "node/123", "status": "closed" }
+```
+
+- `city`: `delhi` or `lucknow`; any other city returns `404 unknown_city`.
+- `place_id`: must be a mapped place in that city, else `400 invalid_request`.
+- `status`: `open`, `closed` or `no_entry`, else `400 invalid_request`.
+- A repeat of the same status for the same place within 30 seconds returns
+  `409 repeat_report`. A different status is a correction and replaces the latest report.
+- Returns `200` with `{ "city", "place_id", "status", "time" }`.
+- When reports storage is not configured or cannot be written, returns
+  `503 reports_unavailable`.
+
 ## Errors
 
 Every error is JSON: `{"error": "<code>", "message": "<plain words>"}`.
 
 | HTTP | `error` | When |
 | --- | --- | --- |
-| 400 | `invalid_request` | Body is missing, not JSON, over 4 KB, missing/invalid `city`, `pickup`, `drop` or `definition`, `max_extra_minutes` not a number from 0 to 15, or coordinates out of range. |
+| 400 | `invalid_request` | Body is missing, not JSON, over 4 KB, missing/invalid `city`, `pickup`, `drop` or `definition`, `max_extra_minutes` not a number from 0 to 15, `pause_below_m` not one of 50, 200, 500 or 1000, bad report fields or a place not mapped in that city, or coordinates out of range. |
 | 404 | `unknown_city` | `city` is not `delhi` or `lucknow`. |
+| 409 | `repeat_report` | The same report for the same place was sent less than 30 seconds ago. |
+| 503 | `reports_unavailable` | Reports storage is not configured or cannot be reached. |
 | 404 | `not_found` | No route on that path. |
 | 405 | `method_not_allowed` | Wrong HTTP method for a known path. |
 | 422 | `outside_area` | A point is outside the city's bounding box. |

@@ -96,11 +96,14 @@ Response 200:
   "fastest": { "minutes": 8.4, "distance_m": 4439, "longest_gap_m": 2800,
                "geometry": [[lon, lat], ...],
                "gap_segment": { "start_m": 0, "end_m": 2800, "geometry": [[lon, lat], ...] },
-               "stops_along": [ { "at_m": 930, "name": "...", "kind": "hospital", "hours_confirmed": true } ] },
+               "stops_along": [ { "at_m": 930, "name": "...", "kind": "hospital", "hours_confirmed": true } ],
+               "near_spans": [[0.0, 121.2], [970.6, 1104.9]],
+               "places": [ { "id": "node/123", "name": "City Hospital", "kind": "hospital",
+                             "hours_tagged_24_7": false, "lat": 26.85, "lon": 80.94, "at_m": 970 } ] },
   "options": [
     { "limit_m": 3000, "feasible": true, "reason": null, "minutes": 8.4, "extra_minutes": 0.0,
       "distance_m": 4439, "longest_gap_m": 2800, "geometry": [...], "gap_segment": {...},
-      "stops_along": [...], "corridor_used_km": 2 },
+      "stops_along": [...], "near_spans": [...], "places": [...], "corridor_used_km": 2 },
     { "limit_m": 800, "feasible": false, "reason": "none_near_direct_route", "minutes": null,
       "extra_minutes": null, "distance_m": null, "longest_gap_m": null, "geometry": null,
       "gap_segment": null, "stops_along": null, "corridor_used_km": null }
@@ -108,6 +111,12 @@ Response 200:
   "stops": [ { "lat": .., "lon": .., "kind": "fuel", "name": "...", "hours_confirmed": false } ],
   "corridor_km_used": 2,
   "partial": false,
+  "help_routes": [
+    { "minutes": 9.9, "extra_minutes": 1.5, "distance_m": 5100, "longest_gap_m": 1839,
+      "geometry": [...], "gap_segment": {...}, "stops_along": [...],
+      "near_spans": [...], "places": [...], "corridor_used_km": 2 }
+  ],
+  "help_partial": false,
   "computed_ms": 640,
   "cold_start": false
 }
@@ -138,6 +147,37 @@ Fields:
 - `stops_along`: counting stops within 100 m of the route, in order along it, with distance
   along the route (`at_m`), `name`, `kind` (`hospital`, `fuel` or `pharmacy`) and
   `hours_confirmed` (true only for hospitals and stops tagged `24/7`).
+- `near_spans` (on `fastest`, every feasible option and every help route): `[[from_m, to_m], ...]`,
+  the stretches of the route where consecutive path nodes are reset nodes (each node within 100 m
+  of a counting stop), rounded to 0.1 m. An isolated reset node is a zero-length span
+  `[at_m, at_m]`. These are where the gap is zero: the longest gap is the largest stretch from the
+  start to the first span, between spans, or from the last span to the end.
+- `places` (on `fastest`, every feasible option and every help route): the distinct mapped places
+  that cause the resets along the route, in route order. For each reset node on the path, the
+  counting stops within 100 m of that node are taken with the same definition and haversine
+  distance as the reset set. Each item is `{ "id", "name", "kind", "hours_tagged_24_7", "lat",
+  "lon", "at_m" }`: `id` is the OpenStreetMap id, `name` is `null` when unnamed, `kind` is
+  `hospital`, `fuel` or `pharmacy`, `hours_tagged_24_7` is `true` only when the data really has
+  the `opening_hours=24/7` tag (also for hospitals), and `at_m` is the distance along the route
+  to the nearest path node. Two stops are treated as one place when they have the same kind, are
+  within 60 m of each other, and have the same name ignoring case and spaces (or at least one is
+  unnamed). This merge applies to `places` only; `stops_along`, `stops` and the reset sets are
+  unchanged.
+- `help_routes`: a separate list (never inside `options`) of up to 2 routes found by a plain
+  Dijkstra that prefers roads near mapped places: an edge costs `time` when it ends at a reset
+  node, else `time * (1 + weight)`, tried for weights `0.5, 1, 2, 4` with the 2 km corridor
+  (doubled to 4 km, never the whole city) and its own total budget of 3 seconds after the options.
+  `minutes` and `extra_minutes` are real travel time, never the weighted cost. Each item has the
+  same route fields as a feasible option except `limit_m`, `reason` and `feasible`, plus
+  `near_spans` and `places`. A route is kept only if it is at most 8 minutes slower than
+  `fastest`, its node path is not the same as another returned route, and it has more places than
+  every returned route that is as quick or quicker; at most 2 are kept (most places first, on a
+  tie the quicker one). An empty list is a normal result. The existing `stops` union is
+  unchanged: it covers the fastest route and the feasible options, not help routes.
+- `help_partial`: `true` when the 3-second help budget ran out before every weight was tried;
+  routes that finished are still returned. It is separate from `partial`.
+- **Older deployments do not have `near_spans`, `places`, `help_routes` or `help_partial`.**
+  Clients must treat them as optional (the saved `src/data/story.json` is in the older format).
 - `stops`: the union of counting stops within 150 m of any returned route.
 - `corridor_km_used`: the straight-line corridor around pickup-drop that the fastest route
   used: `2` (2 km), `4` (the router doubled it) or `null` (no corridor). Each feasible option

@@ -224,6 +224,86 @@ def gap_limited(s, t, L, g=None, corridor_km=None, deadline=None, allow_no_corri
     return None
 
 
+def _near_help_once(s, t, weight, g, inside, deadline=None):
+    """Dijkstra where an edge ending at a reset node costs time, else time * (1 + weight)."""
+    adj = g.adj
+    reset = g.reset
+    n = len(g.nodes)
+
+    if s == t:
+        return {"path": [s], "time_s": 0.0, "length_m": 0.0, "weighted_cost": 0.0}
+
+    dist = [math.inf] * n
+    prev = [-1] * n
+    prev_len = [0.0] * n
+    prev_time = [0.0] * n
+    dist[s] = 0.0
+    heap = [(0.0, s)]
+    pops = 0
+
+    while heap:
+        pops += 1
+        if deadline is not None and pops % DEADLINE_CHECK_POPS == 0 and _time.monotonic() > deadline:
+            raise SearchTimeout("near-help search ran past its deadline")
+        cost, v = heapq.heappop(heap)
+        if cost > dist[v]:
+            continue
+        if v == t:
+            path = []
+            u = t
+            while u != -1:
+                path.append(u)
+                u = prev[u]
+            path.reverse()
+            time_s = 0.0
+            length = 0.0
+            for u in path[1:]:
+                time_s += prev_time[u]
+                length += prev_len[u]
+            return {"path": path, "time_s": time_s, "length_m": length, "weighted_cost": cost}
+        if inside is not None and not inside(v):
+            continue  # only expand nodes inside the corridor
+        for w, length, time in adj[v]:
+            edge_cost = time if reset[w] else time * (1.0 + weight)
+            nc = cost + edge_cost
+            if nc < dist[w]:
+                dist[w] = nc
+                prev[w] = v
+                prev_len[w] = length
+                prev_time[w] = time
+                heapq.heappush(heap, (nc, w))
+    return None
+
+
+def near_help(s, t, weight, g=None, corridor_km=None, deadline=None, allow_no_corridor=False, attempts=None):
+    """Plain Dijkstra that prefers roads near mapped places (reset nodes).
+
+    Edge cost is `time` when the edge ends at a reset node, else `time * (1 + weight)`.
+    The corridor and deadline style match gap_limited: corridor_km, then 2 * corridor_km,
+    and no corridor only when allow_no_corridor is True. The deadline (a time.monotonic()
+    value) is checked every DEADLINE_CHECK_POPS pops and raises SearchTimeout.
+    Returns {path, time_s, length_m, weighted_cost, corridor_used_km} or None; time_s is
+    real travel time, not the weighted cost.
+    """
+    if g is None:
+        g = get_graph()
+    attempts_list = [corridor_km, corridor_km * 2.0 if corridor_km is not None else None]
+    if allow_no_corridor:
+        attempts_list.append(None)
+    tried = []
+    for c in attempts_list:
+        if c in tried:
+            continue
+        tried.append(c)
+        if attempts is not None:
+            attempts.append(c)
+        res = _near_help_once(s, t, weight, g, _corridor_checker(g, s, t, c), deadline=deadline)
+        if res is not None:
+            res["corridor_used_km"] = c
+            return res
+    return None
+
+
 def path_polyline(path, g=None):
     """Lat/lon points for a node path."""
     if g is None:

@@ -1,44 +1,139 @@
-# Dhundh
+# Dhundh — in fog, the fastest route is not the one you want.
 
-A routing engine for two-wheeler delivery riders on foggy winter mornings in Delhi-NCR. The fastest route is not always the safest one to run out of places to stop on — Dhundh finds the quickest route that never goes too long without a mapped place to stop (a hospital, or a fuel station or pharmacy mapped open 24/7).
+Dhundh is a router for delivery riders that finds the quickest route that never goes far without a mapped place to stop.
 
-This repository is the front end: a scroll-driven story page (`/`) and the app (`/app`).
+LIVE_URL_PLACEHOLDER
 
-## Run
+VIDEO_URL_PLACEHOLDER
+
+![Dhundh landing page](docs/readme/landing-hero.png)
+
+## The problem
+
+On a foggy winter morning visibility can drop to tens of metres. A rider may need to stop, and the fastest route can run for kilometres with no mapped place to stop. On 31 December 2025, gig and delivery workers held a nationwide strike. The unions' demands were about pay, an end to 10-minute delivery targets, social security and safer working conditions. The same morning, dense fog was reported across Delhi-NCR ([The Quint](https://www.thequint.com/amp/story/news/breaking-news/gig-workers-nationwide-strike-disrupts-delivery-services), [Business Today](https://www.businesstoday.in/india/story/dense-fog-blankets-delhi-ncr-airport-imposes-cat-iii-protocols-indigo-air-india-issue-advisories-508786-2025-12-31)). It left us with a smaller question: when a rider has to stop, is there anywhere to stop?
+
+## What it does
+
+- **Gap-limited router.** You give a limit in metres; Dhundh returns the quickest route that never travels further than that limit without passing a mapped place to stop.
+- **Minutes-for-metres curve.** A slider moves the gap limit from 3 km down to 800 m and shows the time each limit costs. Some limits are infeasible on the mapped data, and the app says so.
+- **Comparing paths.** Between two points the planner lists each route it found as Path A, Path B and so on, with minutes, longest gap and mapped places to stop (with a breakdown by kind and how many are tagged 24/7). A short line calls out when a slightly slower path has more places to stop and a smaller longest gap, and a small chart plots minutes against longest gap.
+- **Rider and customer screens.** Both show the route and its arrival time; the arrival time updates as the limit changes.
+- **Simulated ride.** A ride playback with Top and Angled camera views, a live HUD with the next mapped stop ahead, and play/pause and speed controls. It is a simulation, not live navigation.
+- **Blind-spot map.** Every road is coloured by its distance to the nearest mapped place to stop, city-wide for Delhi and Lucknow.
+
+## Real results
+
+Numbers below are read from `src/data/story.json` (captured from the live router on 17 December 2026) and the blind-spot summaries in the same file and in `backend/data/*_full/blindspot_summary.json`.
+
+**Lucknow story trip — Hazratganj to Mahanagar (3.8 km straight line):**
+
+| Route | Time | Longest gap without a mapped place to stop |
+| --- | --- | --- |
+| Fastest (4.4 km of road) | 8.4 min | 2,811 m |
+| Dhundh at 1.5 km limit | 13.1 min | 1,223 m |
+| Extra time for the Dhundh route | +4.7 min | |
+
+The 800 m option is infeasible for this trip on the mapped data within the 4 km corridor. At a 1 km limit the route takes 14.2 min with a longest gap of 958 m (+5.8 min).
+
+**Delhi — share of mapped road length near a mapped place to stop:**
+
+- 42.2% of road length is within 800 m of a mapped place to stop.
+- 65.1% of road length is within 1.5 km of one.
+- Total mapped road length: 27.78 million metres.
+
+**Lucknow:** 33.6% within 800 m and 58.6% within 1.5 km (7.38 million metres of mapped road).
+
+**Stops and graph size (definition B, mapped places):**
+
+| City | Mapped places to stop | Hospitals | Fuel stations | Pharmacies | Graph nodes | Directed edges |
+| --- | --- | --- | --- | --- | --- | --- |
+| Delhi | 1,787 counting (1,835 mapped in total) | 899 | 484 | 452 | 918,661 | 1,364,835 |
+| Lucknow | 326 counting (328 mapped in total) | 262 | 43 | 23 | 248,023 | 350,709 |
+
+## How it works
+
+**Definition of a place to stop.** The app and API default to **definition B**, labelled `mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)`: a hospital, fuel station or pharmacy mapped in OpenStreetMap counts, whether or not its opening hours are mapped. **Definition A** also exists in the backend: a hospital, or a fuel station or pharmacy whose `opening_hours` is exactly `24/7`. The site requests definition B.
+
+**The search.** The graph is the OpenStreetMap drive network, with every road split into pieces of at most 50 m. Travel time comes from a two-wheeler speed table by road type (`maxspeed` is ignored; trunk 40 km/h, primary 35, secondary 30, tertiary 25, unclassified 20, residential 18, service 12, living street 10 km/h). The gap-limited search is a label-setting Dijkstra over states `(junction, distance since the last mapped stop)`. A state keeps only labels that are not worse on both time and gap than another label for the same state (Pareto dominance), and the gap resets to zero at every stop node. A stop counts if it is within 100 m (straight line) of the road. Gap-limited options search only within a corridor of 2 km, doubled to 4 km, around the straight line between pickup and drop, and all gap-limited options share a 12-second time budget. The fastest route is a plain Dijkstra on time. Trips longer than 8 km straight line are rejected.
+
+**The data.** City data is prepared on a laptop with OSMnx and uploaded to Amazon S3. The router runs in AWS Lambda and is called through an HTTP API on Amazon API Gateway.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  prep["Laptop prep (Python 3.12, OSMnx)"] -->|uploads city data| s3["Amazon S3"]
+  amplify["AWS Amplify Hosting"] -->|serves static site| browser["Browser (React + MapLibre GL)"]
+  browser -->|GET /cities, POST /plan| gw["Amazon API Gateway (HTTP API)"]
+  gw --> fn["AWS Lambda (Python router)"]
+  fn -->|reads city data| s3
+  loc["Amazon Location Service"] -->|base map tiles| browser
+```
+
+| AWS service | What it does here | Region |
+| --- | --- | --- |
+| AWS Lambda | Runs the gap-limited router (`dhundh-api`, Python 3.12, arm64) | ap-southeast-2 |
+| Amazon API Gateway | HTTP API the site calls (`GET /health`, `GET /cities`, `POST /plan`) | ap-southeast-2 |
+| Amazon S3 | Stores the prepared road graphs, stops and city metadata | ap-southeast-2 |
+| AWS Amplify Hosting | Serves the static site | ap-southeast-2 |
+| Amazon Location Service | Base map style when an API key is configured; without a key the site draws its own dark style over OpenFreeMap vector tiles | ap-southeast-2 |
+
+## Honest limits
+
+- **Whole cities only.** Delhi and Lucknow are the only cities; the rest of the country is not covered.
+- **No live traffic.** Travel times come from fixed assumed speeds, not traffic.
+- **Simulated rides and simulated trips, not live navigation.** The ride is a playback of a computed route.
+- **Mapped places only.** OpenStreetMap may be missing some hospitals, fuel stations and pharmacies, and hours are not confirmed for many fuel stations and pharmacies. Definition B counts them regardless of hours.
+- **Gaps of about 1–2 km are what the data supports, not 800 m.** Most Delhi and Lucknow roads are more than 800 m from a mapped place to stop, and an 800 m limit is often infeasible.
+- **The greedy rest-point idea was tested and dropped.** On 300 simulated Delhi trips at a 1.5 km limit, the best single candidate stop fixed 4 of 300 trips (1.3%) (`backend/data/delhi_full/rest_point.log`).
+- **Trips are capped at 8 km** straight line.
+- **The AWS account is on the free plan and runs in Sydney** (`ap-southeast-2`), far from Delhi and Lucknow. The API is throttled (5 requests per second, burst 10).
+
+## Run it locally
+
+Prerequisites: Node.js (with npm) and Python 3.12.
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm run build    # static build in dist/ (type-checks first)
-npm run preview  # serve the production build
+cp .env.example .env     # set VITE_API_URL to the API base URL; map key values are optional
+npm run dev              # http://localhost:5173
+npm run build            # type-check and build to dist/
+npm run preview          # serve the production build
 ```
 
-## Map style (Amazon Location Service)
+`.env.example` values:
 
-Copy `.env.example` to `.env` and set:
+- `VITE_API_URL` — the API Gateway base URL from the SAM stack output (`ApiUrl`).
+- `VITE_AWS_LOCATION_KEY` — optional Amazon Location Service API key; leave blank to use the built-in OpenFreeMap base style.
+- `VITE_AWS_REGION` — region for the Amazon Location endpoint (`ap-southeast-2`).
 
+Backend data preparation and tests (laptop only; `backend/dhundh` itself uses the Python standard library):
+
+```bash
+py -3.12 -m venv .venv
+.venv/Scripts/python -m pip install -r backend/prep/requirements.txt
+.venv/Scripts/python -m pytest backend/tests
 ```
-VITE_AWS_LOCATION_KEY=your-api-key
-VITE_AWS_REGION=ap-south-1
-```
 
-With a key set, maps use the Amazon Location Service **Monochrome** style, **Dark** colour scheme, via the v2 style descriptor URL:
+Data preparation scripts are in `backend/prep/` (`prepare_area.py`, `prepare_citywide.py`) and the city scripts in `backend/scripts/`. For deploying the API stack, see [`backend/DEPLOY.md`](backend/DEPLOY.md).
 
-```
-https://maps.geo.{region}.amazonaws.com/v2/styles/Monochrome/descriptor?key={key}&color-scheme=Dark
-```
+## Built with AI
 
-Without a key, the app falls back to a code-drawn dark style in Dhundh's palette over OpenFreeMap vector tiles (OpenStreetMap data), so the static build still runs. Map credits adapt automatically.
+- **Claude Code** (run through Fireworks Nexus) for coding.
+- **Claude** for planning and review.
 
-## Data
+All project code was written after the hackathon opened on 17 December 2026.
 
-The router API does not exist yet. Every screen reads from `src/data/dhundh.ts`, which wraps clearly-labelled sample data in `src/data/sample.json`. Every map shows a `SAMPLE DATA` tag while the sample is in use.
+## Credits and licence
 
-## Structure
+- Code: MIT licence — see [`LICENSE`](LICENSE).
+- Third-party credits: see [`NOTICE.md`](NOTICE.md).
+- Map data: © OpenStreetMap contributors, Open Database License (ODbL) — see [`backend/data/LICENSE-DATA.md`](backend/data/LICENSE-DATA.md) and https://www.openstreetmap.org/copyright.
 
-- `src/pages/StoryPage.tsx` + `src/pages/story/*` — the scroll story (opening, pinned ride, particle gather, how it works, two screens, built on AWS, footer)
-- `src/pages/AppPage.tsx` + `src/pages/app/*` — the planner (map, side panel / bottom sheet, gap slider, result card, rider / customer / blind-spot tabs)
-- `src/components/FogCanvas.tsx` — fog and snow on one canvas; fog thins in amber circles around mapped stops
-- `src/lib/mapStyle.ts` — Amazon Location style URL + fallback style
-- `src/lib/mapLayers.ts` — routes, longest gaps, mapped stops, blind-spot roads
-- `src/data/dhundh.ts` — typed data functions (`getRoutes(pickup, drop, gapLimit)`, …)
+## Screenshots
+
+| Ride (Angled view, simulated) | Planner |
+| --- | --- |
+| ![Simulated ride in Angled view](docs/readme/ride.png) | ![Planner for Delhi](docs/readme/planner.png) |
+
+![Blind-spot map for Lucknow](docs/readme/blind-spot-map.png)

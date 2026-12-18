@@ -13,3 +13,7 @@ __pycache__/
 cache/
 .aws-sam/
 .build/
+# credential downloads (AWS console key CSVs etc.)
+*credentials*.csv
+*accessKeys*.csv
+rootkey.csv

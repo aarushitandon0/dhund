@@ -99,7 +99,9 @@ def _parse_stops(path):
                 "lon": float(lon),
                 "name": props.get("name") or "Unnamed",
                 "kind": kind,
+                "id": props.get("id"),
                 "hours_confirmed": kind == "hospital" or props.get("opening_hours") == "24/7",
+                "hours_tagged_24_7": props.get("opening_hours") == "24/7",
                 "counts_A": bool(props.get("counts_A")),
                 "counts_B": bool(props.get("counts_B", props.get("counts"))),
             }

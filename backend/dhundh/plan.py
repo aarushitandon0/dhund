@@ -25,7 +25,7 @@ import math
 import time
 
 from .graph import haversine_m
-from .router import LIMITS, SearchTimeout, fastest, gap_limited
+from .router import LIMITS, SearchTimeout, fastest, gap_limited, near_help
 from .score import StopIndex, sample_polyline
 
 CORRIDOR_KM = 2.0  # the router doubles it to 4 km; the fastest route then drops it, options do not
@@ -36,6 +36,10 @@ SIMPLIFY_M = 5.0
 SAMPLE_STEP_M = 10.0
 DEFAULT_MAX_TRIP_M = 8000.0
 TIME_BUDGET_S = 12.0  # total budget for all gap-limited options together
+PLACES_MERGE_M = 60.0  # OSM often maps one place twice (point + building)
+HELP_WEIGHTS = (0.5, 1.0, 2.0, 4.0)
+HELP_TIME_BUDGET_S = 3.0  # separate total budget for the near-help searches
+HELP_MAX_EXTRA_MIN = 8.0
 
 REASON_NONE_NEAR = "none_near_direct_route"  # no route within 4 km of the straight line
 REASON_TIME_BUDGET = "time_budget"  # the options' time budget ran out before this limit
@@ -282,6 +286,123 @@ def _corridor_out(c):
     return int(c) if float(c).is_integer() else c
 
 
+def _path_cum(path, graph):
+    """Distance along the path to each of its nodes (metres)."""
+    cum = [0.0]
+    for i in range(len(path) - 1):
+        cum.append(cum[-1] + _edge_len(graph, path[i], path[i + 1]))
+    return cum
+
+
+def _near_spans(path, graph, reset, cum):
+    """Stretches where consecutive path nodes are reset nodes, as [[from_m, to_m], ...].
+
+    An isolated reset node gives a zero-length span [at_m, at_m]. These spans are
+    exactly where the gap is zero: the longest gap is the largest stretch from the
+    start to the first span, between spans, or from the last span to the end.
+    """
+    spans = []
+    run_start = None
+    prev = None
+    for i in range(len(path)):
+        if not reset[path[i]]:
+            continue
+        if run_start is not None and i == prev + 1:
+            prev = i
+            continue
+        if run_start is not None:
+            spans.append((run_start, prev))
+        run_start = i
+        prev = i
+    if run_start is not None:
+        spans.append((run_start, prev))
+    return [[round(cum[a], 1), round(cum[b], 1)] for a, b in spans]
+
+
+def _norm_place_name(name):
+    """Name ignoring case and spaces; '' means no name ('Unnamed' counts as no name)."""
+    if name is None:
+        return ""
+    text = str(name).strip()
+    if not text or text.lower() == "unnamed":
+        return ""
+    return "".join(ch for ch in text.lower() if not ch.isspace())
+
+
+def _route_places(path, graph, reset, cum, stops_index, stops_meta):
+    """Distinct mapped places that cause the resets along a node path, in route order.
+
+    For every reset node on the path, take the counting stops within 100 m of that
+    node (same radius and haversine distance as StopIndex). Duplicates (same kind,
+    within 60 m, same name ignoring case and spaces or at least one unnamed) are
+    merged for this list only.
+    """
+    if stops_index is None or not stops_meta:
+        return []
+    counting = [s for s in stops_meta if s.get("counts", True)]
+    nodes = graph.nodes
+    best = {}  # counting stop index -> (distance to node, path index)
+    for i, v in enumerate(path):
+        if not reset[v]:
+            continue
+        lat, lon = nodes[v][0], nodes[v][1]
+        for sid in stops_index.near_ids(lat, lon, STOPS_ALONG_M):
+            s = counting[sid]
+            d = haversine_m(lat, lon, float(s["lat"]), float(s["lon"]))
+            cur = best.get(sid)
+            if cur is None or d < cur[0] or (d == cur[0] and i < cur[1]):
+                best[sid] = (d, i)
+    entries = []
+    for sid, (_d, i) in best.items():
+        s = counting[sid]
+        name = _norm_place_name(s.get("name"))
+        entries.append(
+            {
+                "id": s.get("id") or f"{float(s['lat']):.5f},{float(s['lon']):.5f}",
+                "name": str(s["name"]).strip() if name else None,
+                "kind": s["kind"],
+                "hours_tagged_24_7": bool(s.get("hours_tagged_24_7", False)),
+                "lat": round(float(s["lat"]), 5),
+                "lon": round(float(s["lon"]), 5),
+                "at_m": int(round(cum[i])),
+            }
+        )
+    entries.sort(key=lambda x: (x["at_m"], x["id"]))
+    merged = []
+    for e in entries:
+        target = None
+        for m in merged:
+            if m["kind"] != e["kind"]:
+                continue
+            if haversine_m(m["lat"], m["lon"], e["lat"], e["lon"]) > PLACES_MERGE_M:
+                continue
+            n1, n2 = _norm_place_name(m["name"]), _norm_place_name(e["name"])
+            if n1 == n2 or n1 == "" or n2 == "":
+                target = m
+                break
+        if target is None:
+            merged.append(e)
+        else:
+            if target["name"] is None and e["name"] is not None:
+                target["name"] = e["name"]
+            target["hours_tagged_24_7"] = target["hours_tagged_24_7"] or e["hours_tagged_24_7"]
+            if e["at_m"] < target["at_m"]:
+                target["at_m"] = e["at_m"]
+    merged.sort(key=lambda x: (x["at_m"], x["id"]))
+    return [
+        {
+            "id": m["id"],
+            "name": m["name"],
+            "kind": m["kind"],
+            "hours_tagged_24_7": m["hours_tagged_24_7"],
+            "lat": m["lat"],
+            "lon": m["lon"],
+            "at_m": m["at_m"],
+        }
+        for m in merged
+    ]
+
+
 def plan(
     graph,
     meta,
@@ -291,6 +412,7 @@ def plan(
     limits=LIMITS,
     max_trip_m=DEFAULT_MAX_TRIP_M,
     time_budget_s=TIME_BUDGET_S,
+    help_time_budget_s=HELP_TIME_BUDGET_S,
 ):
     """Plan a trip. Returns a JSON-ready dict; raises a PlanError subclass on bad input.
 
@@ -298,6 +420,11 @@ def plan(
     gap-limited options share one budget of time_budget_s seconds: when it runs
     out, the remaining limits come back with feasible: null and
     reason: "time_budget", and the response has partial: true.
+
+    After the options, near_help runs for each weight in HELP_WEIGHTS with its own
+    budget of help_time_budget_s seconds; routes that are a little slower and pass
+    more mapped places go in help_routes (never inside options). When that budget
+    runs out, help_partial is true and the routes that finished are kept.
     """
     limits = list(limits)
     pickup_pt = _parse_point(pickup, "pickup")
@@ -332,6 +459,7 @@ def plan(
 
         def route_fields(path, time_s, length_m, gap, corridor):
             latlon = _node_polyline_latlon(path, graph)
+            cum = _path_cum(path, graph)
             return {
                 "minutes": round(time_s / 60.0, 1),
                 "distance_m": int(round(length_m)),
@@ -339,8 +467,11 @@ def plan(
                 "geometry": _geometry(path, graph),
                 "gap_segment": _gap_segment(path, gap, graph),
                 "stops_along": _route_stops_along(latlon, stops_index, stops_meta, STOPS_ALONG_M),
+                "near_spans": _near_spans(path, graph, reset, cum),
+                "places": _route_places(path, graph, reset, cum, stops_index, stops_meta),
                 "_corridor": corridor,
                 "_latlon": latlon,
+                "_path": path,
             }
 
         fast_fields = route_fields(
@@ -353,9 +484,12 @@ def plan(
             "geometry": fast_fields["geometry"],
             "gap_segment": fast_fields["gap_segment"],
             "stops_along": fast_fields["stops_along"],
+            "near_spans": fast_fields["near_spans"],
+            "places": fast_fields["places"],
         }
 
         options = []
+        option_routes = []  # (minutes, places count, node path) for every feasible option
         prev_gap = fast_gap
         prev_fields = fast_fields
         routes_for_stops = [fast_fields["_latlon"]]
@@ -399,6 +533,7 @@ def plan(
                 prev_fields = fields
                 routes_for_stops.append(fields["_latlon"])
             minutes = fields["minutes"]
+            option_routes.append((minutes, len(fields["places"]), fields["_path"]))
             options.append(
                 {
                     "limit_m": L,
@@ -411,6 +546,78 @@ def plan(
                     "geometry": fields["geometry"],
                     "gap_segment": fields["gap_segment"],
                     "stops_along": fields["stops_along"],
+                    "near_spans": fields["near_spans"],
+                    "places": fields["places"],
+                    "corridor_used_km": _corridor_out(fields["_corridor"]),
+                }
+            )
+
+        # ---- near-help routes: a little slower, more mapped places to stop ----
+        help_routes = []
+        help_partial = False
+        seen_paths = {tuple(fast["path"])}
+        for _minutes, _places, path in option_routes:
+            seen_paths.add(tuple(path))
+        help_candidates = []
+        help_deadline = time.monotonic() + help_time_budget_s
+        for weight in HELP_WEIGHTS:
+            if time.monotonic() > help_deadline:
+                help_partial = True
+                break
+            try:
+                res = near_help(
+                    s, t, weight, graph, corridor_km=CORRIDOR_KM, deadline=help_deadline
+                )
+            except SearchTimeout:
+                help_partial = True
+                break
+            if res is None:
+                continue
+            key = tuple(res["path"])
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            gap = node_gap(res["path"], graph, reset)
+            fields = route_fields(
+                res["path"], res["time_s"], res["length_m"], gap, res.get("corridor_used_km")
+            )
+            minutes = fields["minutes"]
+            if minutes - fast_minutes > HELP_MAX_EXTRA_MIN + 1e-9:
+                continue
+            help_candidates.append(
+                {
+                    "fields": fields,
+                    "minutes": minutes,
+                    "places": len(fields["places"]),
+                }
+            )
+        base_routes = [(fast_minutes, len(fast_fields["places"]))]
+        base_routes.extend((m, p) for m, p, _path in option_routes)
+        frontier = []
+        for cand in sorted(help_candidates, key=lambda c: (c["minutes"], -c["places"])):
+            max_places = 0
+            for m, p in base_routes:
+                if m <= cand["minutes"] + 1e-9 and p > max_places:
+                    max_places = p
+            for f in frontier:
+                if f["minutes"] <= cand["minutes"] + 1e-9 and f["places"] > max_places:
+                    max_places = f["places"]
+            if cand["places"] > max_places:
+                frontier.append(cand)
+        chosen = sorted(frontier, key=lambda c: (-c["places"], c["minutes"]))[:2]
+        for cand in sorted(chosen, key=lambda c: (c["minutes"], -c["places"])):
+            fields = cand["fields"]
+            help_routes.append(
+                {
+                    "minutes": fields["minutes"],
+                    "extra_minutes": round(fields["minutes"] - fast_minutes, 1),
+                    "distance_m": fields["distance_m"],
+                    "longest_gap_m": fields["longest_gap_m"],
+                    "geometry": fields["geometry"],
+                    "gap_segment": fields["gap_segment"],
+                    "stops_along": fields["stops_along"],
+                    "near_spans": fields["near_spans"],
+                    "places": fields["places"],
                     "corridor_used_km": _corridor_out(fields["_corridor"]),
                 }
             )
@@ -445,6 +652,8 @@ def plan(
         "stops": stops_out,
         "corridor_km_used": _corridor_out(fast_fields["_corridor"]),
         "partial": timed_out,
+        "help_routes": help_routes,
+        "help_partial": help_partial,
     }
 
 

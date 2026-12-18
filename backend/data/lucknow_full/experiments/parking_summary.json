@@ -1,0 +1,49 @@
+{
+  "downloaded_raw": 63,
+  "left_after_filter": 51,
+  "named": 2,
+  "access_yes": 3,
+  "access_customers": 4,
+  "access_untagged": 44,
+  "access_other": 0,
+  "by_amenity": {
+    "parking": 47,
+    "motorcycle_parking": 4
+  },
+  "failed_tiles": [],
+  "tiles": [
+    {
+      "tile": [
+        80.82,
+        26.74,
+        81.08,
+        26.865
+      ],
+      "ok": true,
+      "seconds": 280.7,
+      "rows": 55
+    },
+    {
+      "tile": [
+        80.82,
+        26.855,
+        81.08,
+        26.98
+      ],
+      "ok": true,
+      "seconds": 302.2,
+      "rows": 24
+    }
+  ],
+  "sets": {
+    "b_reset_matches_existing": false,
+    "b_existing_reset_nodes": 6776,
+    "b_recomputed_reset_nodes": 6778,
+    "b_missing_from_recompute": 1,
+    "b_extra_in_recompute": 3,
+    "P_reset_nodes": 7297,
+    "O_reset_nodes": 6925,
+    "P_counting_stops": 377,
+    "O_counting_stops": 355
+  }
+}

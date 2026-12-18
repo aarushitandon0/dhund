@@ -616,3 +616,21 @@ button {
   filter: drop-shadow(0 0 5px rgba(124, 196, 240, 0.9));
   animation: sky-pulse-line 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+
+/* ------------------------------------------------------------------ */
+/* Comparison chart: lettered points with a visible keyboard focus ring */
+/* ------------------------------------------------------------------ */
+
+.chart-point {
+  cursor: pointer;
+  outline: none;
+}
+
+.chart-focus-ring {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.chart-point:focus .chart-focus-ring {
+  opacity: 1;
+}

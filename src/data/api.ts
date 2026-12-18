@@ -75,6 +75,16 @@ export interface WireGapSegment {
   geometry: LngLat[];
 }
 
+export interface WirePlace {
+  id: string;
+  name: string | null;
+  kind: 'hospital' | 'fuel' | 'pharmacy' | string;
+  hours_tagged_24_7: boolean;
+  lat: number;
+  lon: number;
+  at_m: number;
+}
+
 export interface WireFastest {
   minutes: number;
   distance_m: number;
@@ -82,6 +92,8 @@ export interface WireFastest {
   geometry: LngLat[];
   gap_segment: WireGapSegment;
   stops_along: WireStopAlong[];
+  near_spans?: [number, number][];
+  places?: WirePlace[];
 }
 
 export interface WireOption {
@@ -94,6 +106,21 @@ export interface WireOption {
   geometry: LngLat[] | null;
   gap_segment: WireGapSegment | null;
   stops_along: WireStopAlong[] | null;
+  near_spans?: [number, number][] | null;
+  places?: WirePlace[] | null;
+  corridor_used_km: number | null;
+}
+
+export interface WireHelpRoute {
+  minutes: number;
+  extra_minutes: number;
+  distance_m: number;
+  longest_gap_m: number;
+  geometry: LngLat[];
+  gap_segment: WireGapSegment;
+  stops_along: WireStopAlong[];
+  near_spans?: [number, number][];
+  places?: WirePlace[];
   corridor_used_km: number | null;
 }
 
@@ -107,6 +134,9 @@ export interface WirePlan {
   options: WireOption[];
   stops: WireStop[];
   corridor_km_used: number | null;
+  partial?: boolean;
+  help_routes?: WireHelpRoute[];
+  help_partial?: boolean;
   computed_ms: number;
   cold_start: boolean;
 }
@@ -242,6 +272,35 @@ export function getCities(): Promise<CityInfo[]> {
 }
 
 // ---------------------------------------------------------------------------
+// GET /health (cached once; used only to decide the "on AWS Lambda" wording)
+// ---------------------------------------------------------------------------
+
+interface WireHealth {
+  ok: boolean;
+  region: string;
+  cities_loaded: string[];
+}
+
+let healthPromise: Promise<WireHealth> | null = null;
+
+export function getHealth(): Promise<WireHealth> {
+  if (!healthPromise) {
+    healthPromise = fetchJson<WireHealth>('/health', { method: 'GET', headers: { accept: 'application/json' } }).catch(
+      (e) => {
+        healthPromise = null;
+        throw e;
+      },
+    );
+  }
+  return healthPromise;
+}
+
+/** True for a real AWS region code such as `ap-southeast-2`; false for `local` or blank. */
+export function isAwsRegion(region: string | null | undefined): boolean {
+  return typeof region === 'string' && /^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(region);
+}
+
+// ---------------------------------------------------------------------------
 // POST /plan (last 20 cached by city + rounded coordinates)
 // ---------------------------------------------------------------------------
 
@@ -305,6 +364,15 @@ export interface PlanStopAlong {
   hoursConfirmed: boolean;
 }
 
+export interface PlanPlace {
+  id: string;
+  name: string | null;
+  kind: string;
+  hoursTagged247: boolean;
+  coord: LngLat;
+  atM: number;
+}
+
 export interface PlanRoute {
   minutes: number;
   distanceM: number;
@@ -315,6 +383,9 @@ export interface PlanRoute {
   gapStartM: number;
   gapEndM: number;
   stopsAlong: PlanStopAlong[];
+  /** null for old-format data (no `places` field in the response). */
+  places: PlanPlace[] | null;
+  nearSpans: [number, number][];
 }
 
 export interface PlanOption {
@@ -330,6 +401,8 @@ export interface PlanOption {
   gapStartM: number | null;
   gapEndM: number | null;
   stopsAlong: PlanStopAlong[];
+  places: PlanPlace[] | null;
+  nearSpans: [number, number][];
   corridorUsedKm: number | null;
 }
 
@@ -344,6 +417,9 @@ export interface AppPlan {
   options: PlanOption[];
   stops: AppStop[];
   corridorKmUsed: number | null;
+  partial: boolean;
+  helpRoutes: PlanRoute[];
+  helpPartial: boolean;
   computedMs: number;
   coldStart: boolean;
 }
@@ -355,6 +431,23 @@ function adaptAlong(list: WireStopAlong[] | null | undefined): PlanStopAlong[] {
     kind: s.kind,
     hoursConfirmed: Boolean(s.hours_confirmed),
   }));
+}
+
+function adaptPlaces(list: WirePlace[] | null | undefined): PlanPlace[] | null {
+  if (!Array.isArray(list)) return null;
+  return list.map((p) => ({
+    id: p.id,
+    name: p.name ?? null,
+    kind: p.kind,
+    hoursTagged247: Boolean(p.hours_tagged_24_7),
+    coord: [p.lon, p.lat] as LngLat,
+    atM: p.at_m,
+  }));
+}
+
+function adaptSpans(list: [number, number][] | null | undefined): [number, number][] {
+  if (!Array.isArray(list)) return [];
+  return list.map((s) => [s[0], s[1]] as [number, number]);
 }
 
 function stopKind(kind: string): Stop['kind'] {
@@ -375,6 +468,8 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     gapStartM: f.gap_segment?.start_m ?? 0,
     gapEndM: f.gap_segment?.end_m ?? f.longest_gap_m,
     stopsAlong: adaptAlong(f.stops_along),
+    places: adaptPlaces(f.places),
+    nearSpans: adaptSpans(f.near_spans),
   };
   const options: PlanOption[] = wire.options.map((o) => {
     const feasible = Boolean(o.feasible) && o.geometry !== null && o.minutes !== null;
@@ -391,9 +486,24 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
       gapStartM: feasible ? (o.gap_segment?.start_m ?? null) : null,
       gapEndM: feasible ? (o.gap_segment?.end_m ?? null) : null,
       stopsAlong: feasible ? adaptAlong(o.stops_along) : [],
+      places: feasible ? adaptPlaces(o.places) : null,
+      nearSpans: feasible ? adaptSpans(o.near_spans) : [],
       corridorUsedKm: feasible ? o.corridor_used_km : null,
     };
   });
+  const helpRoutes: PlanRoute[] = (wire.help_routes ?? []).map((h) => ({
+    minutes: h.minutes,
+    distanceM: h.distance_m,
+    distanceKm: h.distance_m / 1000,
+    longestGapM: h.longest_gap_m,
+    geometry: h.geometry ?? [],
+    gapSegment: h.gap_segment?.geometry ?? [],
+    gapStartM: h.gap_segment?.start_m ?? 0,
+    gapEndM: h.gap_segment?.end_m ?? h.longest_gap_m,
+    stopsAlong: adaptAlong(h.stops_along),
+    places: adaptPlaces(h.places),
+    nearSpans: adaptSpans(h.near_spans),
+  }));
   const stops: AppStop[] = wire.stops.map((s) => ({
     id: `${s.lat.toFixed(5)},${s.lon.toFixed(5)}`,
     name: s.name,
@@ -412,13 +522,23 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     options,
     stops,
     corridorKmUsed: wire.corridor_km_used,
+    partial: Boolean(wire.partial),
+    helpRoutes,
+    helpPartial: Boolean(wire.help_partial),
     computedMs: wire.computed_ms,
     coldStart: Boolean(wire.cold_start),
   };
 }
 
-/** Gap-limit selection: the "Fastest" step or a limit in metres. */
-export type GapSelection = number | 'fastest';
+/** A help route has no gap limit; its selection is `help-<index>` into plan.helpRoutes. */
+export type HelpSelection = `help-${number}`;
+
+/** Selection: the "Fastest" step, a gap limit in metres, or a help route. */
+export type GapSelection = number | 'fastest' | HelpSelection;
+
+export function isHelpSelection(s: GapSelection): s is HelpSelection {
+  return typeof s === 'string' && s.startsWith('help-');
+}
 
 export function optionAsRoute(o: PlanOption): PlanRoute | null {
   if (!o.feasible || o.minutes === null || o.distanceM === null || o.longestGapM === null) return null;
@@ -432,6 +552,8 @@ export function optionAsRoute(o: PlanOption): PlanRoute | null {
     gapStartM: o.gapStartM ?? 0,
     gapEndM: o.gapEndM ?? o.longestGapM,
     stopsAlong: o.stopsAlong,
+    places: o.places,
+    nearSpans: o.nearSpans,
   };
 }
 
@@ -439,14 +561,29 @@ export interface SelectedOption {
   selection: GapSelection;
   route: PlanRoute;
   isFastest: boolean;
+  isHelp: boolean;
   extraMinutes: number;
   limitM: number | null;
   feasible: boolean;
 }
 
-/** Read the selected slider step as a route, falling back to the fastest route. */
+/** Read the selected slider step or help route as a route, falling back to the fastest route. */
 export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOption {
-  if (selection !== 'fastest') {
+  if (isHelpSelection(selection)) {
+    const idx = Number(selection.slice('help-'.length));
+    const route = Number.isInteger(idx) ? plan.helpRoutes[idx] : undefined;
+    if (route) {
+      return {
+        selection,
+        route,
+        isFastest: false,
+        isHelp: true,
+        extraMinutes: Math.max(0, Math.round((route.minutes - plan.fastest.minutes) * 10) / 10),
+        limitM: null,
+        feasible: true,
+      };
+    }
+  } else if (selection !== 'fastest') {
     const opt = plan.options.find((o) => o.limitM === selection);
     const route = opt ? optionAsRoute(opt) : null;
     if (opt && route) {
@@ -454,6 +591,7 @@ export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOpt
         selection,
         route,
         isFastest: false,
+        isHelp: false,
         extraMinutes: opt.extraMinutes ?? Math.max(0, route.minutes - plan.fastest.minutes),
         limitM: opt.limitM,
         feasible: true,
@@ -464,6 +602,7 @@ export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOpt
     selection: 'fastest',
     route: plan.fastest,
     isFastest: true,
+    isHelp: false,
     extraMinutes: 0,
     limitM: null,
     feasible: true,
@@ -494,6 +633,119 @@ export function lastFeasibleIndex(plan: AppPlan): number {
     if (o.feasible) last = i;
   });
   return last;
+}
+
+// ---------------------------------------------------------------------------
+// Path comparison: the fastest route, every feasible option and every help
+// route, exact duplicates merged (same coordinate list), sorted by minutes
+// then smaller gap, with the fastest route always first.
+// ---------------------------------------------------------------------------
+
+export interface ComparisonPath {
+  key: string;
+  letter: string;
+  route: PlanRoute;
+  minutes: number;
+  longestGapM: number;
+  extraMinutes: number;
+  /** null on old-format data (no `places` field in the response). */
+  places: PlanPlace[] | null;
+  placeCount: number;
+  isFastest: boolean;
+  /** Feasible limits whose route has exactly this coordinate list, tightest first. */
+  limits: number[];
+  helpIndex: number | null;
+  /** Selection that picks this path: 'fastest', the tightest limit, or a help route. */
+  selection: GapSelection;
+}
+
+function geometryKey(geom: LngLat[]): string {
+  return geom.map((p) => `${p[0]},${p[1]}`).join(';');
+}
+
+const pathsCache = new WeakMap<AppPlan, ComparisonPath[]>();
+
+export function buildPaths(plan: AppPlan): ComparisonPath[] {
+  const cached = pathsCache.get(plan);
+  if (cached) return cached;
+  interface Entry {
+    key: string;
+    route: PlanRoute;
+    isFastest: boolean;
+    limits: number[];
+    helpIndex: number | null;
+  }
+  const entries: Entry[] = [];
+  const byKey = new Map<string, Entry>();
+  const add = (route: PlanRoute, isFastest: boolean, limit: number | null, helpIndex: number | null) => {
+    const key = geometryKey(route.geometry);
+    let e = byKey.get(key);
+    if (!e) {
+      e = { key, route, isFastest, limits: [], helpIndex };
+      byKey.set(key, e);
+      entries.push(e);
+    } else {
+      if (isFastest) e.isFastest = true;
+      if (helpIndex !== null && e.helpIndex === null && e.limits.length === 0 && !e.isFastest) {
+        e.helpIndex = helpIndex;
+      }
+    }
+    if (limit !== null) e.limits.push(limit);
+  };
+  add(plan.fastest, true, null, null);
+  for (const o of plan.options) {
+    if (!o.feasible) continue;
+    const r = optionAsRoute(o);
+    if (r) add(r, false, o.limitM, null);
+  }
+  plan.helpRoutes.forEach((r, i) => add(r, false, null, i));
+
+  const fastestEntry = entries.find((e) => e.isFastest) ?? entries[0];
+  const rest = entries
+    .filter((e) => e !== fastestEntry)
+    .sort((a, b) => a.route.minutes - b.route.minutes || a.route.longestGapM - b.route.longestGapM);
+  const ordered = fastestEntry ? [fastestEntry, ...rest] : rest;
+
+  const result = ordered.map((e, i) => {
+    const letter = String.fromCharCode(65 + (i % 26));
+    const limits = [...e.limits].sort((a, b) => a - b);
+    const selection: GapSelection = e.isFastest
+      ? 'fastest'
+      : limits.length > 0
+        ? limits[0]
+        : e.helpIndex !== null
+          ? (`help-${e.helpIndex}` as HelpSelection)
+          : 'fastest';
+    const places = e.route.places;
+    const placeCount = places !== null ? places.length : e.route.stopsAlong.length;
+    return {
+      key: e.key,
+      letter,
+      route: e.route,
+      minutes: e.route.minutes,
+      longestGapM: e.route.longestGapM,
+      extraMinutes: Math.max(0, Math.round((e.route.minutes - plan.fastest.minutes) * 10) / 10),
+      places,
+      placeCount,
+      isFastest: e.isFastest,
+      limits,
+      helpIndex: e.helpIndex,
+      selection,
+    };
+  });
+  pathsCache.set(plan, result);
+  return result;
+}
+
+/** The comparison path that a selection (fastest, a limit, or a help route) points at. */
+export function pathForSelection(paths: ComparisonPath[], selection: GapSelection): ComparisonPath | null {
+  if (paths.length === 0) return null;
+  if (selection === 'fastest') return paths.find((p) => p.isFastest) ?? paths[0];
+  if (isHelpSelection(selection)) {
+    const idx = Number(selection.slice('help-'.length));
+    return paths.find((p) => p.helpIndex === idx) ?? paths.find((p) => p.isFastest) ?? paths[0];
+  }
+  return paths.find((p) => p.limits.includes(selection)) ?? paths.find((p) => p.isFastest) ?? paths[0];
 }
 
 export function insideBbox(coord: LngLat, bbox: [number, number, number, number]): boolean {

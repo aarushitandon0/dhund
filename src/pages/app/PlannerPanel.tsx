@@ -1,7 +1,15 @@
 import type { ApiError, AppPlan, CityInfo, GapSelection } from '../../data/api';
-import { lastFeasibleIndex, selectRoute } from '../../data/api';
+import {
+  buildPaths,
+  defaultSelection,
+  isHelpSelection,
+  lastFeasibleIndex,
+  pathForSelection,
+  selectRoute,
+} from '../../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
 import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
+import PathList from './PathList';
 import PlaceField, { type FieldKey, type FieldValue } from './PlaceField';
 import TradeOffChart from './TradeOffChart';
 
@@ -37,25 +45,33 @@ interface PlannerPanelProps {
   onRetry: () => void;
   display: DisplayStore;
   departureMin: number;
+  awsRegion: string | null;
 }
 
 function GapSlider({
   plan,
   gapSel,
   onGapSel,
+  helpLabel,
 }: {
   plan: AppPlan;
   gapSel: GapSelection;
   onGapSel: (g: GapSelection) => void;
+  helpLabel: string | null;
 }) {
   const maxIdx = lastFeasibleIndex(plan) + 1;
-  const rawIdx = gapSel === 'fastest' ? 0 : plan.options.findIndex((o) => o.limitM === gapSel) + 1;
+  const isHelp = helpLabel !== null;
+  const rawIdx =
+    gapSel === 'fastest' || isHelp || typeof gapSel !== 'number'
+      ? 0
+      : plan.options.findIndex((o) => o.limitM === gapSel) + 1;
   const index = Math.max(0, Math.min(maxIdx, rawIdx < 1 ? 0 : rawIdx));
   const fill = maxIdx > 0 ? (index / maxIdx) * 100 : 0;
-  const sentence =
-    gapSel === 'fastest'
+  const sentence = isHelp
+    ? helpLabel
+    : gapSel === 'fastest'
       ? `Fastest route · longest gap ${formatGap(plan.fastest.longestGapM)}`
-      : `Never more than ${formatLimit(gapSel)} without a place to stop`;
+      : `Never more than ${formatLimit(gapSel as number)} without a place to stop`;
 
   const steps: { key: GapSelection; label: string; feasible: boolean }[] = [
     { key: 'fastest', label: 'Fastest', feasible: true },
@@ -68,12 +84,14 @@ function GapSlider({
         <span className="mono-label text-[12px] text-mist/75">Minutes for metres</span>
       </div>
       <p className="text-[20px] leading-snug text-frost">
-        {gapSel === 'fastest' ? (
+        {isHelp ? (
+          sentence
+        ) : gapSel === 'fastest' ? (
           sentence
         ) : (
           <>
-            Never more than <span className="mono-num font-medium text-sky">{formatLimit(gapSel)}</span> without a place to
-            stop
+            Never more than <span className="mono-num font-medium text-sky">{formatLimit(gapSel as number)}</span> without
+            a place to stop
           </>
         )}
       </p>
@@ -84,7 +102,13 @@ function GapSlider({
         step={1}
         value={index}
         aria-label="Longest distance without a mapped place to stop"
-        aria-valuetext={gapSel === 'fastest' ? 'Fastest route' : `${formatLimit(gapSel)} without a place to stop`}
+        aria-valuetext={
+          isHelp
+            ? (helpLabel as string)
+            : gapSel === 'fastest'
+              ? 'Fastest route'
+              : `${formatLimit(gapSel as number)} without a place to stop`
+        }
         onChange={(e) => {
           const n = Number(e.target.value);
           if (n === 0) {
@@ -152,8 +176,16 @@ export default function PlannerPanel({
   onRetry,
   display,
   departureMin,
+  awsRegion,
 }: PlannerPanelProps) {
   const sel = plan ? selectRoute(plan, gapSel) : null;
+  const paths = plan ? buildPaths(plan) : [];
+  const selectedPath = plan ? pathForSelection(paths, gapSel) : null;
+  const defaultPath = plan ? pathForSelection(paths, defaultSelection(plan)) : null;
+  const helpLabel =
+    selectedPath && isHelpSelection(gapSel)
+      ? `Path ${selectedPath.letter} · chosen for more places to stop`
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -230,7 +262,9 @@ export default function PlannerPanel({
       )}
       {!loading && plan && (
         <p className="mono-num text-[12px] text-mist/70">
-          Planned in {(plan.computedMs / 1000).toFixed(2)} s on AWS Lambda (ap-southeast-2)
+          {awsRegion
+            ? `Planned in ${(plan.computedMs / 1000).toFixed(2)} s on AWS Lambda (${awsRegion})`
+            : `Planned in ${(plan.computedMs / 1000).toFixed(2)} s`}
         </p>
       )}
       {!plan && !loading && !error && (
@@ -260,7 +294,7 @@ export default function PlannerPanel({
       {plan && sel && (
         <>
           {/* gap slider */}
-          <GapSlider plan={plan} gapSel={gapSel} onGapSel={onGapSel} />
+          <GapSlider plan={plan} gapSel={gapSel} onGapSel={onGapSel} helpLabel={helpLabel} />
 
           {/* key numbers: two-column card, ~40 px numerals */}
           <section aria-label="Result" className="holo relative rounded-xl p-4">
@@ -301,21 +335,34 @@ export default function PlannerPanel({
             </div>
           </section>
 
-          {/* trade-off */}
+          {/* trade-off: chart above the list on desktop, list first at 390 px */}
           <section aria-label="Trade-off">
             <div className="mb-2 flex items-baseline justify-between">
               <h3 className="text-[15px] font-medium text-frost">Trade-off</h3>
-              <span className="mono-label text-[12px] text-mist/70">extra time vs longest gap</span>
+              <span className="mono-label text-[12px] text-mist/70">minutes vs longest gap</span>
             </div>
-            <div className="rounded-xl border border-white/8 bg-white/[0.03] p-3">
-              <TradeOffChart plan={plan} selection={gapSel} />
+            <div className="flex flex-col gap-3">
+              <div className="order-2 rounded-xl border border-white/8 bg-white/[0.03] p-3 md:order-1">
+                <TradeOffChart
+                  paths={paths}
+                  selectedKey={selectedPath?.key ?? null}
+                  onSelect={(p) => onGapSel(p.selection)}
+                  infeasible={plan.options.filter((o) => !o.feasible).map((o) => o.limitM)}
+                />
+              </div>
+              <div className="order-1 md:order-2">
+                <PathList
+                  paths={paths}
+                  selectedKey={selectedPath?.key ?? null}
+                  defaultKey={defaultPath?.key ?? null}
+                  onSelect={(p) => onGapSel(p.selection)}
+                  partial={plan.partial}
+                  helpPartial={plan.helpPartial}
+                  definitionLabel={plan.definitionLabel}
+                />
+              </div>
             </div>
           </section>
-
-          <p className="text-[13px] leading-relaxed text-mist/70">
-            Longest gap is measured along the route between mapped places to stop. Stops:{' '}
-            {plan.definitionLabel}.
-          </p>
         </>
       )}
     </div>

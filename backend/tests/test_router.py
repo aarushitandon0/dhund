@@ -7,7 +7,7 @@ import pytest
 
 import dhundh.router as router_mod
 from dhundh.graph import Graph, haversine_m
-from dhundh.router import SearchTimeout, fastest, gap_limited
+from dhundh.router import SearchTimeout, fastest, gap_limited, near_help
 from dhundh.score import longest_gap
 
 
@@ -234,3 +234,56 @@ def test_search_timeout_when_deadline_in_the_past():
     res2 = gap_limited(0, n - 1, 1000, g, deadline=time.monotonic() + 60.0)
     assert res2 is not None
     assert res2["time_s"] == pytest.approx(res["time_s"])
+
+
+def test_near_help_finds_slightly_slower_street_with_more_resets():
+    g = make_graph()
+    # Weight 0 is plain fastest (no preference for reset nodes).
+    res0 = near_help(0, 4, 0.0, g)
+    assert res0["path"] == [0, 1, 2, 4]
+    assert res0["time_s"] == pytest.approx(120.0)
+    # With a weight it takes detour A through the reset node 3: 140 s vs 120 s.
+    res = near_help(0, 4, 0.5, g)
+    assert res["path"] == [0, 3, 4]
+    assert res["time_s"] == pytest.approx(140.0)
+    assert res["length_m"] == pytest.approx(1000.0)
+    assert res["corridor_used_km"] is None
+
+
+def test_near_help_corridor_style_matches_gap_limited():
+    # The only road goes through node 1, about 1.1 km off the straight line 0 -> 2.
+    nodes = [
+        [28.60, 77.20, 1, 0.0],  # 0 start
+        [28.61, 77.20, 1, 0.0],  # 1 off the straight line, a reset node
+        [28.60, 77.21, 1, 0.0],  # 2 end
+    ]
+    adj = [[[1, 1100.0, 100.0]], [[2, 1500.0, 100.0]], []]
+    g = Graph(nodes, adj)
+    attempts = []
+    # Outside a 1 m / 2 m corridor; no-corridor is off by default.
+    res = near_help(0, 2, 0.5, g, corridor_km=0.001, attempts=attempts)
+    assert res is None
+    assert attempts == [0.001, 0.002]
+    attempts2 = []
+    res2 = near_help(0, 2, 0.5, g, corridor_km=0.001, allow_no_corridor=True, attempts=attempts2)
+    assert res2 is not None
+    assert res2["path"] == [0, 1, 2]
+    assert res2["corridor_used_km"] is None
+    assert attempts2 == [0.001, 0.002, None]
+
+
+def test_near_help_past_deadline_stops_cleanly():
+    n = 3000
+    nodes = [[28.60, 77.20 + i * 0.00001, 1 if i % 10 == 0 else 0, 0.0] for i in range(n)]
+    adj = [[[i + 1, 100.0, 10.0]] for i in range(n - 1)] + [[]]
+    g = Graph(nodes, adj)
+    g.reset = [bool(node[2]) for node in nodes]
+
+    with pytest.raises(SearchTimeout):
+        near_help(0, n - 1, 1.0, g, deadline=time.monotonic() - 1.0)
+
+    # No deadline: the same search finishes normally with real travel time.
+    res = near_help(0, n - 1, 1.0, g)
+    assert res is not None
+    assert res["path"][0] == 0 and res["path"][-1] == n - 1
+    assert res["time_s"] == pytest.approx(10.0 * (n - 1))

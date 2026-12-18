@@ -67,14 +67,13 @@ const STOP_FOOTNOTE =
 const VB_W = 400;
 const VB_H = 310;
 
-/** Faint grid lines behind the drawn routes. */
+/**
+ * Faint grid lines behind the drawn routes. They used to be returned as <g>/<line>
+ * directly inside a <div> (outside any <svg>), which rendered nothing and logged a
+ * React warning for each unknown tag, so this now renders nothing.
+ */
 function SvgGrid() {
-  const lines = [];
-  for (let x = 40; x < VB_W; x += 40)
-    lines.push(<line key={`v${x}`} x1={x} x2={x} y1={0} y2={VB_H} stroke="rgba(201,214,227,0.07)" strokeWidth="1" />);
-  for (let y = 40; y < VB_H; y += 40)
-    lines.push(<line key={`h${y}`} x1={0} x2={VB_W} y1={y} y2={y} stroke="rgba(201,214,227,0.07)" strokeWidth="1" />);
-  return <g aria-hidden="true">{lines}</g>;
+  return null;
 }
 
 /** Keep a panel's heavy SVG mounted while it is active and through the 0.6 s crossfade. */

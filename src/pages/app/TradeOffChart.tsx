@@ -1,71 +1,29 @@
-import type { AppPlan, GapSelection } from '../../data/api';
-import { formatLimit } from '../../data/dhundh';
+import type { KeyboardEvent } from 'react';
+import type { ComparisonPath } from '../../data/api';
+import { formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
 
-interface Point {
-  extra: number;
-  gap: number;
-  labels: string[];
-  limits: number[];
-  hasFastest: boolean;
-  selected: boolean;
+interface TradeOffChartProps {
+  paths: ComparisonPath[];
+  selectedKey: string | null;
+  onSelect: (p: ComparisonPath) => void;
+  infeasible: number[];
 }
 
-function limitRange(limits: number[]): string {
-  if (limits.length === 0) return '';
-  const sorted = [...limits].sort((a, b) => a - b);
-  const lo = sorted[0];
-  const hi = sorted[sorted.length - 1];
-  return lo === hi ? formatLimit(lo) : `${formatLimit(hi)}–${formatLimit(lo)}`;
+function placeCountText(p: ComparisonPath): string {
+  if (p.places === null) return `~${p.placeCount} mapped places to stop`;
+  return `${p.placeCount} mapped places to stop`;
+}
+
+function pointAriaLabel(p: ComparisonPath): string {
+  return `Path ${p.letter}: ${formatMinutes(p.minutes)}, longest gap ${formatGap(p.longestGapM)}, ${placeCountText(p)}`;
 }
 
 /**
- * Trade-off curve: extra_minutes (x) against longest_gap_m (y) for the
- * feasible options. Dragging the slider only moves the highlight.
+ * Small trade-off chart: minutes (x) against longest gap (y), one lettered
+ * point per compared path. Points work by click, Tab, Enter and Space.
  */
-interface RawPoint {
-  extra: number;
-  gap: number;
-  label: string;
-  limit: number | null;
-  selected: boolean;
-}
-
-export default function TradeOffChart({ plan, selection }: { plan: AppPlan; selection: GapSelection }) {
-  const raw: RawPoint[] = [
-    {
-      extra: 0,
-      gap: plan.fastest.longestGapM,
-      label: 'Fastest',
-      limit: null,
-      selected: selection === 'fastest',
-    },
-    ...plan.options
-      .filter((o) => o.feasible && o.extraMinutes !== null && o.longestGapM !== null)
-      .map((o) => ({
-        extra: o.extraMinutes as number,
-        gap: o.longestGapM as number,
-        label: formatLimit(o.limitM),
-        limit: o.limitM,
-        selected: selection === o.limitM,
-      })),
-  ];
-
-  // Several limits often return the same route: draw one dot per distinct point.
-  const groups = new Map<string, Point>();
-  for (const p of raw) {
-    const key = `${p.extra.toFixed(2)}:${p.gap}`;
-    let g = groups.get(key);
-    if (!g) {
-      g = { extra: p.extra, gap: p.gap, labels: [], limits: [], hasFastest: false, selected: false };
-      groups.set(key, g);
-    }
-    g.labels.push(p.label);
-    if (p.limit !== null) g.limits.push(p.limit);
-    if (p.limit === null) g.hasFastest = true;
-    if (p.selected) g.selected = true;
-  }
-  const points = [...groups.values()];
-  const infeasible = plan.options.filter((o) => !o.feasible).map((o) => o.limitM);
+export default function TradeOffChart({ paths, selectedKey, onSelect, infeasible }: TradeOffChartProps) {
+  if (paths.length === 0) return null;
 
   const W = 340;
   const H = 200;
@@ -74,8 +32,8 @@ export default function TradeOffChart({ plan, selection }: { plan: AppPlan; sele
   const T = 20;
   const B = 38;
 
-  const maxExtra = Math.max(1, ...points.map((p) => p.extra));
-  const gaps = points.map((p) => p.gap);
+  const maxMinutes = Math.max(1, ...paths.map((p) => p.minutes));
+  const gaps = paths.map((p) => p.longestGapM);
   let minGap = Math.min(...gaps);
   let maxGap = Math.max(...gaps);
   if (maxGap - minGap < 100) {
@@ -86,20 +44,24 @@ export default function TradeOffChart({ plan, selection }: { plan: AppPlan; sele
   minGap = Math.max(0, minGap - padY);
   maxGap = maxGap + padY;
 
-  const sx = (v: number) => L + (v / maxExtra) * (W - L - R);
+  const sx = (v: number) => L + (v / maxMinutes) * (W - L - R);
   const sy = (v: number) => T + (1 - (v - minGap) / (maxGap - minGap)) * (H - T - B);
 
-  const curve = [...points].sort((a, b) => a.extra - b.extra || b.gap - a.gap);
-  const path = curve.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.extra).toFixed(1)},${sy(p.gap).toFixed(1)}`).join(' ');
+  const curve = [...paths].sort((a, b) => a.minutes - b.minutes || b.longestGapM - a.longestGapM);
+  const linePath = curve
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.minutes).toFixed(1)},${sy(p.longestGapM).toFixed(1)}`)
+    .join(' ');
 
-  const xTicks = [0, maxExtra / 2, maxExtra];
+  const xTicks = [0, maxMinutes / 2, maxMinutes];
   const yTicks = [minGap, (minGap + maxGap) / 2, maxGap];
+  const selected = paths.find((p) => p.key === selectedKey) ?? null;
 
-  const pointLabel = (p: Point): string => {
-    if (p.hasFastest) {
-      return p.limits.length ? `Fastest · ${limitRange(p.limits)}` : 'Fastest';
+  const activate = (p: ComparisonPath) => onSelect(p);
+  const onKey = (e: KeyboardEvent<SVGGElement>, p: ComparisonPath) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activate(p);
     }
-    return limitRange(p.limits);
   };
 
   return (
@@ -108,8 +70,8 @@ export default function TradeOffChart({ plan, selection }: { plan: AppPlan; sele
         viewBox={`0 0 ${W} ${H}`}
         className="w-full"
         role="img"
-        aria-label={`Trade-off curve: extra minutes against longest gap. Selected: ${
-          selection === 'fastest' ? 'Fastest' : formatLimit(selection)
+        aria-label={`Trade-off chart: minutes against longest gap. Selected: ${
+          selected ? `Path ${selected.letter}` : 'none'
         }`}
       >
         {yTicks.map((v, i) => (
@@ -135,40 +97,47 @@ export default function TradeOffChart({ plan, selection }: { plan: AppPlan; sele
                 fill="rgba(201,214,227,0.7)"
                 className="mono-num"
               >
-                +{v.toFixed(maxExtra < 2 ? 1 : 0)} min
+                {v.toFixed(maxMinutes < 4 ? 1 : 0)} min
               </text>
             </g>
           );
         })}
         <text x={(L + W - R) / 2} y={H - 4} textAnchor="middle" fontSize="12" fill="rgba(201,214,227,0.6)">
-          extra time
+          minutes
         </text>
 
-        <path d={path} fill="none" stroke="rgba(124,196,240,0.55)" strokeWidth="1.8" />
+        <path d={linePath} fill="none" stroke="rgba(124,196,240,0.4)" strokeWidth="1.6" />
 
-        {(() => {
-          const order = [...points].sort((a, b) => a.extra - b.extra || a.gap - b.gap);
-          const rank = new Map(order.map((p, i) => [`${p.extra}-${p.gap}`, i]));
-          return order.map((p) => {
-            const x = sx(p.extra);
-            const y = sy(p.gap);
-            const flip = x > W - 110;
-            const lx = flip ? x - 10 : x + 10;
-            const anchor = flip ? 'end' : 'start';
-            const i = rank.get(`${p.extra}-${p.gap}`) ?? 0;
-            // stagger labels in three rows so close points stay readable
-            const stagger = [-12, 16, -28, 32];
-            const ly = p.selected ? y - 12 : y + stagger[i % stagger.length];
-            return (
-              <g key={`${p.extra}-${p.gap}`}>
-              {p.selected && (
+        {paths.map((p, i) => {
+          const x = sx(p.minutes);
+          const y = sy(p.longestGapM);
+          const isSel = p.key === selectedKey;
+          const flip = x > W - 70;
+          const lx = flip ? x - 10 : x + 10;
+          const anchor = flip ? 'end' : 'start';
+          const stagger = [-12, 16, -26, 30];
+          const ly = isSel ? y - 12 : y + stagger[i % stagger.length];
+          return (
+            <g
+              key={p.key}
+              className="chart-point"
+              role="button"
+              tabIndex={0}
+              aria-pressed={isSel}
+              aria-label={pointAriaLabel(p)}
+              onClick={() => activate(p)}
+              onKeyDown={(e) => onKey(e, p)}
+            >
+              <title>{pointAriaLabel(p)}</title>
+              <circle className="chart-focus-ring" cx={x} cy={y} r="15" fill="none" stroke="#7CC4F0" strokeWidth="1.5" />
+              {isSel && (
                 <circle cx={x} cy={y} r="11" fill="rgba(124,196,240,0.2)" stroke="rgba(124,196,240,0.7)" strokeWidth="1.5" />
               )}
               <circle
                 cx={x}
                 cy={y}
-                r={p.selected ? 5.5 : 4}
-                fill={p.selected ? '#D8EEFB' : p.hasFastest ? '#C9D6E3' : '#7CC4F0'}
+                r={isSel ? 6 : 4.6}
+                fill={isSel ? '#D8EEFB' : p.isFastest ? '#C9D6E3' : '#7CC4F0'}
                 stroke="#0B1220"
                 strokeWidth="1.5"
               />
@@ -177,15 +146,14 @@ export default function TradeOffChart({ plan, selection }: { plan: AppPlan; sele
                 y={Math.max(12, Math.min(H - B - 4, ly))}
                 textAnchor={anchor}
                 fontSize="12"
-                fill={p.selected ? '#F3F7FB' : 'rgba(201,214,227,0.75)'}
+                fill={isSel ? '#F3F7FB' : 'rgba(201,214,227,0.8)'}
                 className="mono-num"
               >
-                {pointLabel(p)}
+                {p.letter}
               </text>
             </g>
-            );
-          });
-        })()}
+          );
+        })}
       </svg>
       {infeasible.length > 0 && (
         <p className="mt-1 text-[13px] leading-snug text-mist/70">

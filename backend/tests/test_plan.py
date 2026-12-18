@@ -54,12 +54,12 @@ def make_graph(with_far_node=False):
 
 def make_meta(graph):
     stops = [
-        {"lat": 28.6005, "lon": 77.2100, "name": "City Hospital", "kind": "hospital",
-         "hours_confirmed": True},  # within 100 m of node 1
-        {"lat": 28.6105, "lon": 77.2000, "name": "Night Fuel", "kind": "fuel",
-         "hours_confirmed": True},  # within 100 m of node 3 (24/7 fuel)
-        {"lat": 28.6205, "lon": 77.2000, "name": "Corner Pharmacy", "kind": "pharmacy",
-         "hours_confirmed": False},  # within 100 m of node 5, hours not confirmed
+        {"id": "h1", "lat": 28.6005, "lon": 77.2100, "name": "City Hospital", "kind": "hospital",
+         "hours_confirmed": True, "hours_tagged_24_7": False},  # within 100 m of node 1
+        {"id": "f1", "lat": 28.6105, "lon": 77.2000, "name": "Night Fuel", "kind": "fuel",
+         "hours_confirmed": True, "hours_tagged_24_7": True},  # within 100 m of node 3 (24/7 fuel)
+        {"id": "p1", "lat": 28.6205, "lon": 77.2000, "name": "Corner Pharmacy", "kind": "pharmacy",
+         "hours_confirmed": False, "hours_tagged_24_7": False},  # within 100 m of node 5, hours not confirmed
     ]
     return {
         "id": "testcity",
@@ -420,3 +420,83 @@ def test_reset_set_changes_gap():
     assert res["fastest"]["longest_gap_m"] == 400
     assert res["options"][0]["feasible"] is True
     assert res["options"][0]["minutes"] == 2.0
+
+
+def test_help_route_fields_and_options_unchanged():
+    g = make_graph()
+    meta = make_meta(g)
+    reset = reset_set_B(g)
+    # 1200 reuses the fastest path and 400 is infeasible, so the detour through
+    # node 3 is not already an option and can come back as a help route.
+    limits = [1200, 400]
+    res = plan(g, meta, reset, PICKUP, DROP, limits=limits)
+    assert res["partial"] is False
+    assert res["help_partial"] is False
+    assert len(res["help_routes"]) == 1
+    h = res["help_routes"][0]
+    assert h["minutes"] == round(140.0 / 60.0, 1)
+    assert h["extra_minutes"] == round(h["minutes"] - 2.0, 1)
+    assert h["distance_m"] == 1000
+    assert h["longest_gap_m"] == 500
+    assert h["corridor_used_km"] == 2
+    assert h["near_spans"] == [[0.0, 1000.0]]
+    assert [p["name"] for p in h["places"]] == ["Night Fuel"]
+    place = h["places"][0]
+    assert set(place) == {"id", "name", "kind", "hours_tagged_24_7", "lat", "lon", "at_m"}
+    assert place["id"] == "f1"
+    assert place["kind"] == "fuel"
+    assert place["hours_tagged_24_7"] is True
+    assert place["at_m"] == 500
+    # The fastest route passes no reset node with a stop, so it has no places.
+    assert res["fastest"]["places"] == []
+    assert res["fastest"]["near_spans"] == [[0.0, 0.0], [1200.0, 1200.0]]
+
+    # Options are identical with and without the help searches.
+    res_no_help = plan(g, meta, reset, PICKUP, DROP, limits=limits, help_time_budget_s=-1.0)
+    assert res_no_help["help_routes"] == []
+    assert res_no_help["help_partial"] is True
+    assert res_no_help["options"] == res["options"]
+    assert res_no_help["fastest"] == res["fastest"]
+    assert res_no_help["partial"] == res["partial"]
+
+
+def test_no_help_routes_when_fastest_already_has_the_most_places():
+    g = make_graph()
+    meta = make_meta(g)
+    # Every node is a reset node, so the fastest path wins at every weight and
+    # near_help only returns the same node path; it is not repeated in help_routes.
+    res = plan(g, meta, set(range(6)), PICKUP, DROP, limits=[1200, 1000])
+    assert res["help_routes"] == []
+    assert res["help_partial"] is False
+    # City Hospital (node 1) is on the fastest path here.
+    assert [p["name"] for p in res["fastest"]["places"]] == ["City Hospital"]
+    # A hospital is not 24/7-tagged just because hours_confirmed is true.
+    assert res["fastest"]["places"][0]["hours_tagged_24_7"] is False
+
+
+def test_places_merge_duplicates_within_60m():
+    g = make_graph()
+    meta = make_meta(g)
+    # Two pharmacy points and one hospital point, all near node 3 (reset).
+    meta["stops"] = [
+        {"id": "p1", "lat": 28.6105, "lon": 77.2000, "name": "Night Meds", "kind": "pharmacy",
+         "hours_confirmed": False, "hours_tagged_24_7": False},
+        {"id": "p2", "lat": 28.6106, "lon": 77.2001, "name": "night  meds", "kind": "pharmacy",
+         "hours_confirmed": True, "hours_tagged_24_7": True},
+        {"id": "p3", "lat": 28.6105, "lon": 77.2002, "name": "Unnamed", "kind": "pharmacy",
+         "hours_confirmed": False, "hours_tagged_24_7": False},
+        {"id": "p4", "lat": 28.6105, "lon": 77.2000, "name": "Night Meds", "kind": "hospital",
+         "hours_confirmed": True, "hours_tagged_24_7": False},
+    ]
+    res = plan(g, meta, reset_set_B(g), PICKUP, DROP, limits=[1000], help_time_budget_s=-1.0)
+    opt = res["options"][0]
+    assert opt["feasible"] is True
+    places = opt["places"]
+    # p1, p2 and p3 merge into one pharmacy; the hospital stays separate (different kind).
+    assert sorted(p["kind"] for p in places) == ["hospital", "pharmacy"]
+    pharm = [p for p in places if p["kind"] == "pharmacy"][0]
+    assert pharm["id"] == "p1"
+    assert pharm["name"] == "Night Meds"
+    assert pharm["hours_tagged_24_7"] is True  # p2 carried the 24/7 tag
+    # The stop data and stops_along are not merged.
+    assert len(opt["stops_along"]) >= 3

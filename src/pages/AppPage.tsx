@@ -7,11 +7,16 @@ import { MapCredit } from '../components/MapChrome';
 import { Logo } from '../components/Logo';
 import {
   adaptPlan,
+  buildPaths,
   defaultSelection,
   getCities,
+  getHealth,
   getPlan,
   insideBbox,
+  isAwsRegion,
+  isHelpSelection,
   lastFeasibleIndex,
+  pathForSelection,
   roundCoord,
   selectRoute,
   toApiError,
@@ -19,6 +24,7 @@ import {
   type AppPlan,
   type CityInfo,
   type GapSelection,
+  type PlanPlace,
   type PlanRoute,
 } from '../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes, type LngLat } from '../data/dhundh';
@@ -153,6 +159,30 @@ function makeRouteLabelEl(color: string): HTMLDivElement {
   return el;
 }
 
+function placesFC(places: PlanPlace[]) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: places.map((p) => ({
+      type: 'Feature' as const,
+      properties: { id: p.id, name: p.name ?? 'Unnamed', kind: p.kind, hoursConfirmed: p.hoursTagged247 },
+      geometry: { type: 'Point' as const, coordinates: p.coord },
+    })),
+  };
+}
+
+function otherPathsFC(paths: { letter: string; key: string; route: PlanRoute }[]) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: paths
+      .filter((p) => p.route.geometry.length > 1)
+      .map((p) => ({
+        type: 'Feature' as const,
+        properties: { letter: p.letter, key: p.key },
+        geometry: { type: 'LineString' as const, coordinates: p.route.geometry },
+      })),
+  };
+}
+
 export default function AppPage() {
   const reduced = useReducedMotion();
   const isMobile = useMediaQuery('(max-width: 767px)');
@@ -164,6 +194,7 @@ export default function AppPage() {
   const [drop, setDrop] = useState<FieldValue | null>(null);
   const [gapSel, setGapSel] = useState<GapSelection>('fastest');
   const [plan, setPlan] = useState<AppPlan | null>(null);
+  const [awsRegion, setAwsRegion] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -222,6 +253,7 @@ export default function AppPage() {
     fastestGap: { marker: maplibregl.Marker; el: HTMLDivElement };
     dhundhGap: { marker: maplibregl.Marker; el: HTMLDivElement };
   } | null>(null);
+  const otherLabelsRef = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLDivElement }>>(new Map());
 
   // ---- ride + camera refs -------------------------------------------------
   const reducedRef = useRef(reduced);
@@ -258,6 +290,21 @@ export default function AppPage() {
   }, [pickup, drop, plan, gapSel]);
   const idleBearingRef = useRef(idleBearing);
   idleBearingRef.current = idleBearing;
+
+  // ---- health: only show the "on AWS Lambda" wording for a real AWS region --
+  useEffect(() => {
+    let alive = true;
+    getHealth()
+      .then((h) => {
+        if (alive) setAwsRegion(isAwsRegion(h.region) ? h.region : null);
+      })
+      .catch(() => {
+        if (alive) setAwsRegion(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // ---- cities -------------------------------------------------------------
   useEffect(() => {
@@ -548,7 +595,9 @@ export default function AppPage() {
       .sort((a, b) => a.atM - b.atM)
       .map((s) => ({ atM: s.atM, name: s.name, kind: s.kind }));
     const feasibleLimits = p.options.filter((o) => o.feasible).map((o) => o.limitM);
-    const limitM = sel.limitM ?? (feasibleLimits.length ? Math.min(...feasibleLimits) : sel.route.longestGapM);
+    const limitM = sel.limitM ?? (sel.isHelp ? 0 : feasibleLimits.length ? Math.min(...feasibleLimits) : sel.route.longestGapM);
+    const selPath = pathForSelection(buildPaths(p), gapSelRef.current);
+    const pathName = sel.isHelp && selPath ? `Path ${selPath.letter}` : sel.isFastest ? 'Fastest' : 'Dhundh';
     const startPos = pointAt(line, 0);
     const heading0 = bearingAt(line, 0);
     const now = performance.now();
@@ -615,7 +664,7 @@ export default function AppPage() {
     setRideFollow(true);
     setRideSpeed(8);
     setRideLabel(
-      `Riding: ${sel.isFastest ? 'Fastest' : 'Dhundh'} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
+      `Riding: ${pathName} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
     );
     pushRideSnapshot(eng, now, 0, 0);
     rafRef.current = requestAnimationFrame(rideTickRef.current);
@@ -811,14 +860,23 @@ export default function AppPage() {
     }
     addRideOverlayLayers(map);
     const sel = selectRoute(plan, gapSel);
+    const paths = buildPaths(plan);
+    const selPath = pathForSelection(paths, gapSel) ?? paths[0];
+    const other = paths.filter((p) => !p.isFastest && p.key !== selPath?.key);
     const showDhundhGap = sel.route.longestGapM >= plan.fastest.longestGapM;
+    (map.getSource(IDS.otherPaths) as maplibregl.GeoJSONSource).setData(otherPathsFC(other) as never);
     (map.getSource(IDS.fastest) as maplibregl.GeoJSONSource).setData(lineFC(plan.fastest.geometry) as never);
     (map.getSource(IDS.fastestGap) as maplibregl.GeoJSONSource).setData(lineFC(plan.fastest.gapSegment) as never);
-    (map.getSource(IDS.dhundh) as maplibregl.GeoJSONSource).setData(lineFC(sel.route.geometry) as never);
+    (map.getSource(IDS.dhundh) as maplibregl.GeoJSONSource).setData(
+      lineFC(selPath?.route.geometry ?? sel.route.geometry) as never,
+    );
     (map.getSource(IDS.dhundhGap) as maplibregl.GeoJSONSource).setData(
       lineFC(showDhundhGap ? sel.route.gapSegment : []) as never,
     );
     (map.getSource(IDS.stops) as maplibregl.GeoJSONSource).setData(stopsFC(plan.stops) as never);
+    (map.getSource(IDS.selectedPlaces) as maplibregl.GeoJSONSource).setData(
+      placesFC(selPath?.route.places ?? []) as never,
+    );
   }, [plan, gapSel, mapReady]);
 
   // route labels (text + position from the response)
@@ -845,11 +903,42 @@ export default function AppPage() {
       set(fl.dhundh, '', null, false);
       set(fl.fastestGap, '', null, false);
       set(fl.dhundhGap, '', null, false);
+      for (const item of otherLabelsRef.current.values()) item.el.style.display = 'none';
       return;
     }
     const fast = plan.fastest;
     const sel = selectRoute(plan, gapSel);
     const showDhundhGap = sel.route.longestGapM >= fast.longestGapM;
+    // letters for the other compared paths (Path A is the dashed mist fastest line)
+    const map = mapRef.current;
+    const paths = buildPaths(plan);
+    const selPath = pathForSelection(paths, gapSel) ?? paths[0];
+    const other = paths.filter((p) => !p.isFastest && p.key !== selPath?.key);
+    const used = new Set<string>();
+    if (map) {
+      for (const p of other) {
+        used.add(p.key);
+        let item = otherLabelsRef.current.get(p.key);
+        if (!item) {
+          const el = makeRouteLabelEl(COLORS.mist);
+          el.style.fontSize = '11px';
+          const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([0, 0]).addTo(map);
+          item = { marker, el };
+          otherLabelsRef.current.set(p.key, item);
+        }
+        const coord = p.route.geometry.length > 1 ? midpoint(p.route.geometry, 0.5) : null;
+        if (!show || !coord) {
+          item.el.style.display = 'none';
+        } else {
+          item.el.textContent = p.letter;
+          item.el.style.display = '';
+          item.marker.setLngLat(coord);
+        }
+      }
+      for (const [key, item] of otherLabelsRef.current) {
+        if (!used.has(key)) item.el.style.display = 'none';
+      }
+    }
     set(
       fl.fastest,
       `FASTEST · ${(fast.distanceM / 1000).toFixed(1)} km · ${formatMinutes(fast.minutes)}`,
@@ -882,11 +971,13 @@ export default function AppPage() {
     if (!map || !mapReady) return;
     const isBlind = tab === 'blind';
     const staticRoutes = !isBlind && !rideActive;
+    setLayersVisible(map, LAYERS.otherPaths, staticRoutes);
     setLayersVisible(map, LAYERS.fastest, staticRoutes);
     setLayersVisible(map, LAYERS.fastestGap, staticRoutes);
     setLayersVisible(map, LAYERS.dhundh, staticRoutes);
     setLayersVisible(map, LAYERS.dhundhGap, staticRoutes);
     setLayersVisible(map, LAYERS.stops, !isBlind);
+    setLayersVisible(map, LAYERS.selectedPlaces, staticRoutes);
     setRideOverlayVisible(map, rideActive && !isBlind);
   }, [tab, mapReady, rideActive]);
 
@@ -954,8 +1045,7 @@ export default function AppPage() {
     }
     const p = planRef.current;
     if (!p) return;
-    const sel = selectRoute(p, gapSelRef.current);
-    const all = [...p.fastest.geometry, ...sel.route.geometry];
+    const all = buildPaths(p).flatMap((x) => x.route.geometry);
     if (all.length < 2) return;
     const angled = viewModeRef.current === 'angled';
     setAngledBaseFor(map, angled);
@@ -1111,6 +1201,10 @@ export default function AppPage() {
   const thin = fogOn ? (isBlind ? 0.5 : 1) : 0;
   const definitionLabel = plan?.definitionLabel ?? city?.definition_label ?? '…';
   const selForPeek = plan ? selectRoute(plan, gapSel) : null;
+  const peekPaths = useMemo(() => (plan ? buildPaths(plan) : []), [plan]);
+  const peekPath = plan ? pathForSelection(peekPaths, gapSel) : null;
+  const peekHelpLabel =
+    peekPath && isHelpSelection(gapSel) ? `Path ${peekPath.letter} · chosen for more places to stop` : null;
 
   // ---- panel content ------------------------------------------------------
   const panelBody = (
@@ -1145,6 +1239,7 @@ export default function AppPage() {
           onRetry={() => setRetryTick((n) => n + 1)}
           display={display}
           departureMin={departureMin}
+          awsRegion={awsRegion}
         />
       ) : tab === 'rider' ? (
         plan ? (
@@ -1302,15 +1397,28 @@ export default function AppPage() {
       </div>
       <div className="mt-1 flex items-center gap-3">
         <span className="mono-num text-[12px] text-sky">
-          {gapSel === 'fastest' ? 'Fastest' : formatLimit(gapSel)}
+          {peekHelpLabel ??
+            (gapSel === 'fastest' ? 'Fastest' : typeof gapSel === 'number' ? formatLimit(gapSel) : '')}
         </span>
         <input
           type="range"
           min={0}
           max={Math.max(0, lastFeasibleIndex(plan) + 1)}
           step={1}
-          value={gapSel === 'fastest' ? 0 : Math.max(0, plan.options.findIndex((o) => o.limitM === gapSel) + 1)}
+          value={
+            gapSel === 'fastest' || typeof gapSel !== 'number'
+              ? 0
+              : Math.max(0, plan.options.findIndex((o) => o.limitM === gapSel) + 1)
+          }
           aria-label="Longest distance without a mapped place to stop"
+          aria-valuetext={
+            peekHelpLabel ??
+            (gapSel === 'fastest'
+              ? 'Fastest route'
+              : typeof gapSel === 'number'
+                ? `${formatLimit(gapSel)} without a place to stop`
+                : '')
+          }
           onChange={(e) => {
             const n = Number(e.target.value);
             if (n === 0) setGapSel('fastest');
@@ -1322,7 +1430,9 @@ export default function AppPage() {
           className="gap-slider flex-1"
           style={{
             ['--fill' as string]: `${
-              ((gapSel === 'fastest' ? 0 : Math.max(0, plan.options.findIndex((o) => o.limitM === gapSel) + 1)) /
+              ((gapSel === 'fastest' || typeof gapSel !== 'number'
+                ? 0
+                : Math.max(0, plan.options.findIndex((o) => o.limitM === gapSel) + 1)) /
                 Math.max(1, lastFeasibleIndex(plan) + 1)) *
               100
             }%`,
@@ -1335,8 +1445,14 @@ export default function AppPage() {
   const canStartRide = Boolean(
     plan && selForPeek && selForPeek.route.geometry.length > 1 && !loading && !error,
   );
+  const plannedRideName =
+    selForPeek && selForPeek.isHelp && peekPath
+      ? `Path ${peekPath.letter}`
+      : selForPeek?.isFastest
+        ? 'Fastest'
+        : 'Dhundh';
   const plannedRideLabel = selForPeek
-    ? `Riding: ${selForPeek.isFastest ? 'Fastest' : 'Dhundh'} · ${selForPeek.route.distanceKm.toFixed(1)} km · ${formatMinutes(selForPeek.route.minutes)}`
+    ? `Riding: ${plannedRideName} · ${selForPeek.route.distanceKm.toFixed(1)} km · ${formatMinutes(selForPeek.route.minutes)}`
     : 'Riding: —';
   const startFooter = (variant: 'panel' | 'sheet' | 'peek') => (
     <div

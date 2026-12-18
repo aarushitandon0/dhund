@@ -50,6 +50,8 @@ export const IDS = {
   dhundh: 'dhundh',
   dhundhGap: 'dhundh-gap',
   stops: 'stops',
+  otherPaths: 'other-paths',
+  selectedPlaces: 'selected-places',
 } as const;
 
 export const LAYERS = {
@@ -59,6 +61,8 @@ export const LAYERS = {
   dhundh: ['dhundh-glow', 'dhundh-line'],
   dhundhGap: ['dhundh-gap-glow', 'dhundh-gap-line'],
   stops: ['stops-glow', 'stops-dot', 'stops-ring'],
+  otherPaths: ['other-paths-line'],
+  selectedPlaces: ['selected-places-glow', 'selected-places-dot'],
 } as const;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -131,11 +135,13 @@ export function addDhundhLayers(
     if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: data as never });
   };
   addSource(IDS.blind, blindFC(data.blind ?? []));
+  addSource(IDS.otherPaths, emptyFC());
   addSource(IDS.fastest, lineFC(data.fastest));
   addSource(IDS.fastestGap, lineFC(data.fastestGap));
   addSource(IDS.dhundh, lineFC(data.dhundh));
   addSource(IDS.dhundhGap, lineFC(data.dhundhGap));
   addSource(IDS.stops, stopsFC(data.stops));
+  addSource(IDS.selectedPlaces, stopsFC([]));
 
   // blind-spot roads: sky near a stop -> gap far from one
   if (!map.getLayer('blind-roads-glow')) {
@@ -166,7 +172,22 @@ export function addDhundhLayers(
     } as maplibregl.LayerSpecification);
   }
 
-  // fastest route: thin dashed --mist line, its longest gap solid in --gap
+  // other compared paths (Path B, C, ...): faint --mist lines under the two main routes
+  if (!map.getLayer('other-paths-line')) {
+    map.addLayer({
+      id: 'other-paths-line',
+      type: 'line',
+      source: IDS.otherPaths,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': COLORS.mist,
+        'line-width': widthExpr(1.1, 1.7, 2.4),
+        'line-opacity': 0.32,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+
+  // fastest route (Path A): thin dashed --mist line, its longest gap solid in --gap
   addLineLayers(map, IDS.fastest, 'fastest-line', 'fastest-glow', COLORS.mist, [2, 3.2, 4.4], {
     glowOpacity: 0.1,
     lineOpacity: 0.8,
@@ -220,6 +241,35 @@ export function addDhundhLayers(
         'circle-stroke-width': 1.6,
         'circle-stroke-opacity': 0.95,
         'circle-opacity': 0,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+
+  // the selected path's mapped places, highlighted on top of the stops layer
+  if (!map.getLayer('selected-places-glow')) {
+    map.addLayer({
+      id: 'selected-places-glow',
+      type: 'circle',
+      source: IDS.selectedPlaces,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 9, 14, 16, 17, 22],
+        'circle-blur': 1.1,
+        'circle-opacity': 0.5,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer('selected-places-dot')) {
+    map.addLayer({
+      id: 'selected-places-dot',
+      type: 'circle',
+      source: IDS.selectedPlaces,
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4.4, 14, 6.8, 17, 9.2],
+        'circle-stroke-color': COLORS.night,
+        'circle-stroke-width': 1.4,
+        'circle-opacity': 1,
       },
     } as maplibregl.LayerSpecification);
   }

@@ -41,6 +41,9 @@ from dhundh.plan import InvalidInputError, PlanError, plan  # noqa: E402
 
 REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "ap-southeast-2"
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
+# Optional: when set (e.g. under `sam local`), city files are read from this folder
+# (delhi_full/ and lucknow_full/ inside it) and S3 is never called.
+LOCAL_CITY_DIRS = {"delhi": "delhi_full", "lucknow": "lucknow_full"}
 CITY_IDS = ("delhi", "lucknow")
 MAX_BODY_BYTES = 4096
 MAX_TRIP_M = 8000
@@ -91,8 +94,29 @@ def _s3():
     return _s3_client
 
 
+def _local_data_dir():
+    return os.environ.get("DHUNDH_LOCAL_DATA_DIR", "").strip()
+
+
 def _ensure_files(city, names):
-    """Download missing city files from S3 into /tmp/<city>/; return {name: path}."""
+    """Return {name: path} for the city files.
+
+    With DHUNDH_LOCAL_DATA_DIR set, read them from that folder and never call S3.
+    Otherwise download missing files from S3 into /tmp/<city>/.
+    """
+    local = _local_data_dir()
+    if local:
+        folder = LOCAL_CITY_DIRS.get(city)
+        if folder is None:
+            raise KeyError(f"no local data folder for city {city!r}")
+        base = os.path.join(local, folder)
+        paths = {}
+        for name in names:
+            path = os.path.join(base, name)
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"missing local city file: {path}")
+            paths[name] = path
+        return paths
     base = os.path.join(tempfile.gettempdir(), city)
     os.makedirs(base, exist_ok=True)
     paths = {}
@@ -166,7 +190,13 @@ def _p_available(city):
     if city in _p_available_cache:
         return _p_available_cache[city]
     ok = False
-    if DATA_BUCKET:
+    if _local_data_dir():
+        try:
+            paths = _ensure_files(city, P_FILES)
+            ok = all(os.path.exists(p) for p in paths.values())
+        except Exception:  # noqa: BLE001 - missing P files are normal
+            ok = False
+    elif DATA_BUCKET:
         try:
             for name in P_FILES:
                 _s3().head_object(Bucket=DATA_BUCKET, Key=f"{city}/{name}")
@@ -383,6 +413,10 @@ def _handle_plan(event, req_id):
         raise InvalidInputError('definition must be "A", "B" or "P"')
     if "pickup" not in data or "drop" not in data:
         raise InvalidInputError("pickup and drop are required")
+    # Validated in plan(): when present it must be a number from 0 to 15 (else 400).
+    max_extra = data.get("max_extra_minutes") if "max_extra_minutes" in data else None
+    if "max_extra_minutes" in data and max_extra is None:
+        raise InvalidInputError("max_extra_minutes must be a number from 0 to 15")
     if city not in CITY_IDS:
         return _error(404, "unknown_city", f"no city called {city}; choose one of: {', '.join(CITY_IDS)}")
 
@@ -403,6 +437,7 @@ def _handle_plan(event, req_id):
         data["pickup"],
         data["drop"],
         max_trip_m=meta.get("max_trip_m", MAX_TRIP_M),
+        max_extra_minutes=max_extra,
     )
     computed_ms = _elapsed_ms(t_plan)
     result["computed_ms"] = computed_ms
@@ -451,17 +486,17 @@ def handler(event, context):
         return {"statusCode": 204, "headers": {}, "body": ""}
     try:
         if raw_path == "/health" and method == "GET":
-            return _json(
-                200,
-                {
-                    "ok": True,
-                    "region": REGION,
-                    "cities_loaded": sorted(_cities.keys()),
-                    "features": ["conditions"],
-                    "computed_ms": _elapsed_ms(t0),
-                    "cold_start": _mark_cold("_warm"),
-                },
-            )
+            health = {
+                "ok": True,
+                "region": REGION,
+                "cities_loaded": sorted(_cities.keys()),
+                "features": ["conditions"],
+                "computed_ms": _elapsed_ms(t0),
+                "cold_start": _mark_cold("_warm"),
+            }
+            if os.environ.get("AWS_SAM_LOCAL", "").strip().lower() == "true":
+                health["runtime"] = "sam-local"
+            return _json(200, health)
         if raw_path == "/conditions" and method == "GET":
             return _handle_conditions(event)
         if raw_path == "/cities" and method == "GET":

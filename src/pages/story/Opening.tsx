@@ -8,7 +8,6 @@ import { getVisibility } from '../../data/dhundh';
 
 gsap.registerPlugin(ScrollTrigger);
 
-const DEPARTURE_LABEL = '6:00 AM';
 const VIS = getVisibility();
 const VISIBILITY_START = VIS.startM;
 const VISIBILITY_END = VIS.endM;
@@ -246,7 +245,7 @@ export default function Opening() {
           className="relative z-10 mx-auto flex h-full max-w-5xl flex-col items-center justify-center px-5 pb-28 pt-24 text-center"
         >
           <div className="mono-label mb-4 text-[10px] uppercase tracking-[0.24em] text-mist/75 sm:mb-6 sm:text-[11px]">
-            {DEPARTURE_LABEL} · EARLY MORNING RIDE
+            BUILT FOR DELIVERY RIDERS
           </div>
 
           <h1
@@ -281,10 +280,11 @@ export default function Opening() {
             ref={subRef}
             className="mt-5 max-w-2xl text-balance text-[1.3rem] font-medium leading-snug tracking-[-0.02em] text-ice sm:text-[1.7rem]"
           >
-            In fog, the fastest route is not the one you want.
+            The route planner for riders who deliver through fog.
           </h2>
-          <p ref={sublineRef} className="mt-3 max-w-md text-[0.95rem] leading-relaxed text-mist sm:text-[1.05rem]">
-            Dhundh finds the quickest route that always has somewhere to stop.
+          <p ref={sublineRef} className="mt-3 max-w-xl text-[0.95rem] leading-relaxed text-mist sm:text-[1.05rem]">
+            Every route compared by time and by the help along the way. Visibility, air quality and an honest arrival
+            time, all before the ride begins.
           </p>
         </div>
 

@@ -99,9 +99,16 @@ def step3_results():
             cities[city] = _load_city(city)
         graph, meta, resets = cities[city]
         reset_mask = plan_mod._reset_mask(graph, resets)
-        recorded = {"spans": {}, "places": {}}
+        recorded = {"spans": {}, "places": {}, "backup": []}
         real_spans = plan_mod._near_spans
         real_places = plan_mod._route_places
+        real_backup = plan_mod.backup_limited
+
+        def wrap_backup(*args, **kwargs):
+            res = real_backup(*args, **kwargs)
+            if res is not None:
+                recorded["backup"].append(res)
+            return res
 
         def wrap_spans(path, graph_, reset_, cum):
             spans = real_spans(path, graph_, reset_, cum)
@@ -117,6 +124,7 @@ def step3_results():
 
         plan_mod._near_spans = wrap_spans
         plan_mod._route_places = wrap_places
+        plan_mod.backup_limited = wrap_backup
         try:
             res = plan_mod.plan(graph, meta, resets, {"lat": p[0], "lon": p[1]},
                                 {"lat": d[0], "lon": d[1]},
@@ -124,6 +132,7 @@ def step3_results():
         finally:
             plan_mod._near_spans = real_spans
             plan_mod._route_places = real_places
+            plan_mod.backup_limited = real_backup
         out.append({
             "file": filename, "city": city, "pickup": pname, "drop": dname,
             "straight_m": haversine_m(p[0], p[1], d[0], d[1]),
@@ -220,12 +229,20 @@ def _strip_new(resp):
     out.pop("cold_start", None)
     out.pop("help_routes", None)
     out.pop("help_partial", None)
+    out.pop("backup_routes", None)
+    out.pop("backup_partial", None)
     for r in [out["fastest"]]:
         r.pop("near_spans", None)
         r.pop("places", None)
+        r.pop("backup_gap_m", None)
+        r.pop("backup_worst_place_id", None)
+        r.pop("place_spans", None)
     for o in out["options"]:
         o.pop("near_spans", None)
         o.pop("places", None)
+        o.pop("backup_gap_m", None)
+        o.pop("backup_worst_place_id", None)
+        o.pop("place_spans", None)
     return out
 
 
@@ -318,3 +335,90 @@ def test_check4_places_compared_with_stops_along(step3_results):
                                for lat, lon in reset_nodes), (
                         f"{t['file']} {label}: place {p['id']} is not within 100 m of a reset node"
                     )
+
+
+def _all_routes(res):
+    return _routes(res) + [(f"backup-{i}", b) for i, b in enumerate(res.get("backup_routes") or [])]
+
+
+def test_check5_backup_gap_and_place_spans(step3_results):
+    """B3.3: backup gap >= longest gap, and recomputing it from place_spans agrees within 1 m."""
+    for t in step3_results:
+        for label, route in _all_routes(t["res"]):
+            assert route["backup_gap_m"] >= route["longest_gap_m"], f"{t['file']} {label}"
+            spans = route["place_spans"]
+            place_ids = {p["id"] for p in route["places"]}
+            assert set(spans) == place_ids, f"{t['file']} {label}: place_spans keys vs places"
+            if route["backup_worst_place_id"] is not None:
+                assert route["backup_worst_place_id"] in place_ids, f"{t['file']} {label}"
+            if not spans:
+                assert route["backup_gap_m"] == route["longest_gap_m"], f"{t['file']} {label}"
+                continue
+            worst = 0.0
+            for closed in spans:
+                remaining = []
+                for pid, ss in spans.items():
+                    if pid != closed:
+                        remaining.extend(ss)
+                merged = []
+                for f, tt in sorted(remaining):
+                    if merged and f <= merged[-1][1]:
+                        merged[-1][1] = max(merged[-1][1], tt)
+                    else:
+                        merged.append([f, tt])
+                best = max(0.0, merged[0][0]) if merged else route["distance_m"]
+                prev = merged[0][1] if merged else 0.0
+                for f, tt in merged[1:]:
+                    best = max(best, f - prev)
+                    prev = max(prev, tt)
+                if merged:
+                    best = max(best, route["distance_m"] - prev)
+                worst = max(worst, best)
+            assert abs(worst - route["backup_gap_m"]) <= 1.0, (
+                f"{t['file']} {label}: spans give {worst:.1f}, reported {route['backup_gap_m']}"
+            )
+
+
+def test_check6_backup_routes_hold_when_each_place_is_closed(step3_results):
+    """B3.2: remove each place of a backup route and recompute the gap from scratch."""
+    checked = 0
+    for t in step3_results:
+        routes = t["res"].get("backup_routes") or []
+        if not routes:
+            continue
+        graph = t["graph"]
+        reset_mask = t["reset_mask"]
+        idx = t["stop_index"]
+        backup_data = plan_mod._backup_data_for(t["meta"], graph, reset_mask, t["meta"]["stops"], idx)
+        node_groups = backup_data["node_groups"]
+        stop_groups = backup_data["stop_key_to_group"]
+        for b in routes:
+            found = False
+            for rec in t["recorded"]["backup"]:
+                if round(rec["time_s"] / 60.0, 1) != b["minutes"]:
+                    continue
+                rec_gap = plan_mod.node_gap(rec["path"], graph, reset_mask)["longest_gap_m"]
+                if int(round(rec_gap)) != b["longest_gap_m"]:
+                    continue
+                found = True
+                path = rec["path"]
+                for place in b["places"]:
+                    closed = stop_groups[place["id"]]
+                    gap = 0.0
+                    best = 0.0
+                    for i in range(len(path) - 1):
+                        u, v = path[i], path[i + 1]
+                        length = plan_mod._edge_len(graph, u, v)
+                        gap += length
+                        if gap > best:
+                            best = gap
+                        gs = node_groups.get(v, ())
+                        if any(g != closed for g in gs):
+                            gap = 0.0
+                    assert best <= b["limit_m"] + 1e-6, (
+                        f"{t['file']} backup {b['limit_m']} place {place['id']}: gap {best:.1f}"
+                    )
+                    checked += 1
+                break
+            assert found, f"{t['file']}: no recorded path for backup route {b['minutes']} min"
+    assert checked > 0

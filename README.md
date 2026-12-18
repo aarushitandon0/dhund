@@ -22,6 +22,8 @@ On a foggy winter morning visibility can drop to tens of metres. A rider may nee
 - **Blind-spot map.** Every road is coloured by its distance to the nearest mapped place to stop, city-wide for Delhi and Lucknow.
 - **Separate spots, area conditions and optional parking.** Each path also shows how many separate spots it passes (places within 200 m of each other along the road count as one). Under the departure time the planner shows measured airport visibility and modelled air quality for the whole area. A switch that starts off can also count mapped parking areas.
 
+Every route also reports a **backup gap** — the worst longest gap if any one of its places is closed — and the planner can search for routes that hold a gap limit even then (a separate `backup_routes` list). The delivery-app rule (`max_extra_minutes`, 0–15) turns the comparison into one route; on 100 simulated trips per city with 6 extra minutes allowed it changed the route on 62 of 100 Delhi trips (median longest gap 3.4 km → 2.3 km) and 67 of 100 Lucknow trips (3.3 km → 2.5 km), at an average of +1.7 and +1.9 minutes per trip. A spoken briefing in English or Hindi can be read aloud in the browser before leaving, using the selected path's numbers only. The backend also runs locally on AWS SAM (see [docs/RUN_LOCAL_AWS.md](docs/RUN_LOCAL_AWS.md)).
+
 ## Real results
 
 Numbers below are read from `src/data/story.json` (captured from the live router on 17 December 2026) and the blind-spot summaries in the same file and in `backend/data/*_full/blindspot_summary.json`.
@@ -57,9 +59,13 @@ The 800 m option is infeasible for this trip on the mapped data within the 4 km 
 
 **The search.** The graph is the OpenStreetMap drive network, with every road split into pieces of at most 50 m. Travel time comes from a two-wheeler speed table by road type (`maxspeed` is ignored; trunk 40 km/h, primary 35, secondary 30, tertiary 25, unclassified 20, residential 18, service 12, living street 10 km/h). The gap-limited search is a label-setting Dijkstra over states `(junction, distance since the last mapped stop)`. A state keeps only labels that are not worse on both time and gap than another label for the same state (Pareto dominance), and the gap resets to zero at every stop node. A stop counts if it is within 100 m (straight line) of the road. Gap-limited options search only within a corridor of 2 km, doubled to 4 km, around the straight line between pickup and drop, and all gap-limited options share a 12-second time budget. The fastest route is a plain Dijkstra on time. Trips longer than 8 km straight line are rejected.
 
-**The data.** City data is prepared on a laptop with OSMnx and uploaded to Amazon S3. The router runs in AWS Lambda and is called through an HTTP API on Amazon API Gateway.
+**The backup gap and backup routes.** The backup gap of a path is the worst longest gap over every case where exactly one of its places is closed; places are merged city-wide (same kind, within 60 m, same or missing name), and a reset node near two places still resets when one closes. The backup-limited search is a new label-setting search over states `(time, g1, p, g2)` that enforces the limit during the search itself. The base problem is also known in research as the weight-constrained shortest path problem with replenishment (Smith, Boland and Waterer, Computers & Operations Research, 2012); we do not claim to have invented it.
+
+**The data.** City data is prepared on a laptop with OSMnx and uploaded to Amazon S3. The router is built for AWS Lambda and called through an HTTP API on Amazon API Gateway; while the AWS account is under review it runs locally on AWS SAM (see [docs/RUN_LOCAL_AWS.md](docs/RUN_LOCAL_AWS.md)).
 
 ## Architecture
+
+The API is built for AWS Lambda, API Gateway and S3; while the AWS account is under review it runs locally on AWS SAM.
 
 ```mermaid
 flowchart LR
@@ -92,6 +98,8 @@ flowchart LR
 - **Area conditions are for the whole area, not for a road or a path.** The airport report is one point and the forecast grid cells are several kilometres wide, so they cannot compare routes.
 - **Air quality is modelled, not measured.** It comes from CAMS via Open-Meteo, which is free for non-commercial use only.
 - **Parking access is mostly not confirmed.** The optional parking areas are mapped in OpenStreetMap, and public access is not confirmed for most of them.
+- **One closed place at a time.** The backup gap and backup routes assume exactly one place is closed, not several; hours and entrances are not checked.
+- **Simulated trips, not real orders.** The delivery-app rule numbers come from 100 simulated trips per city (seed 20261218, 1.5–6 km straight line, definition B, without parking areas).
 
 ## Run it locally
 
@@ -119,7 +127,7 @@ py -3.12 -m venv .venv
 .venv/Scripts/python -m pytest backend/tests
 ```
 
-Data preparation scripts are in `backend/prep/` (`prepare_area.py`, `prepare_citywide.py`) and the city scripts in `backend/scripts/`. For deploying the API stack, see [`backend/DEPLOY.md`](backend/DEPLOY.md).
+Data preparation scripts are in `backend/prep/` (`prepare_area.py`, `prepare_citywide.py`) and the city scripts in `backend/scripts/`. To run the API locally with AWS SAM (Docker Desktop and SAM CLI), follow [`docs/RUN_LOCAL_AWS.md`](docs/RUN_LOCAL_AWS.md). For deploying the API stack, see [`backend/DEPLOY.md`](backend/DEPLOY.md).
 
 ## Built with AI
 

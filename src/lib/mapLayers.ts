@@ -246,16 +246,17 @@ export function addDhundhLayers(
   }
 
   // the selected path's mapped places, highlighted on top of the stops layer
+  // (a place "pretend closed" preview is drawn grey)
   if (!map.getLayer('selected-places-glow')) {
     map.addLayer({
       id: 'selected-places-glow',
       type: 'circle',
       source: IDS.selectedPlaces,
       paint: {
-        'circle-color': COLORS.ember,
+        'circle-color': ['case', ['==', ['get', 'closed'], true], COLORS.slate, COLORS.ember],
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 9, 14, 16, 17, 22],
         'circle-blur': 1.1,
-        'circle-opacity': 0.5,
+        'circle-opacity': ['case', ['==', ['get', 'closed'], true], 0.3, 0.5],
       },
     } as maplibregl.LayerSpecification);
   }
@@ -265,7 +266,7 @@ export function addDhundhLayers(
       type: 'circle',
       source: IDS.selectedPlaces,
       paint: {
-        'circle-color': COLORS.ember,
+        'circle-color': ['case', ['==', ['get', 'closed'], true], COLORS.slate, COLORS.ember],
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4.4, 14, 6.8, 17, 9.2],
         'circle-stroke-color': COLORS.night,
         'circle-stroke-width': 1.4,

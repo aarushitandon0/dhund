@@ -8,12 +8,14 @@ import { Logo } from '../components/Logo';
 import {
   adaptPlan,
   buildPaths,
+  closedPlaceGap,
   defaultSelection,
   getCities,
   getHealth,
   getPlan,
   insideBbox,
   isAwsRegion,
+  isBackupSelection,
   isHelpSelection,
   lastFeasibleIndex,
   pathForSelection,
@@ -28,7 +30,7 @@ import {
   type PlanRoute,
 } from '../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes, type LngLat } from '../data/dhundh';
-import { lineLength, pointAtDistance } from '../lib/geo';
+import { lineLength, pointAtDistance, sliceLine } from '../lib/geo';
 import { useMediaQuery, useReducedMotion } from '../lib/motion';
 import {
   COLORS,
@@ -61,12 +63,14 @@ import { createRideStore, type RideSnapshot } from '../lib/rideStore';
 import PlannerPanel from './app/PlannerPanel';
 import { useTweenedDisplay, type PlannerDisplay } from './app/display';
 import { CustomerPhone, RiderPhone } from './app/PhoneViews';
+import DeliveryAppsPanel from './app/DeliveryAppsPanel';
+import Briefing from './app/Briefing';
 import BlindSpotsPanel from './app/BlindSpotsPanel';
 import MapControls, { type ViewMode } from './app/MapControls';
 import RideHud from './app/RideHud';
 import { labelForCoord, type FieldKey, type FieldValue } from './app/PlaceField';
 
-type Tab = 'planner' | 'rider' | 'customer' | 'blind';
+type Tab = 'planner' | 'rider' | 'customer' | 'blind' | 'delivery';
 type SheetSnap = 'peek' | 'half' | 'full';
 
 interface RideStop {
@@ -111,6 +115,7 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'rider', label: 'Rider view', short: 'Rider' },
   { id: 'customer', label: 'Customer view', short: 'Customer' },
   { id: 'blind', label: 'Blind spots', short: 'Blind spots' },
+  { id: 'delivery', label: 'For delivery apps', short: 'Delivery' },
 ];
 
 const PEEK_H = 204;
@@ -159,12 +164,18 @@ function makeRouteLabelEl(color: string): HTMLDivElement {
   return el;
 }
 
-function placesFC(places: PlanPlace[]) {
+function placesFC(places: PlanPlace[], closedId: string | null = null) {
   return {
     type: 'FeatureCollection' as const,
     features: places.map((p) => ({
       type: 'Feature' as const,
-      properties: { id: p.id, name: p.name ?? 'Unnamed', kind: p.kind, hoursConfirmed: p.hoursTagged247 },
+      properties: {
+        id: p.id,
+        name: p.name ?? 'Unnamed',
+        kind: p.kind,
+        hoursConfirmed: p.hoursTagged247,
+        closed: closedId !== null && p.id === closedId,
+      },
       geometry: { type: 'Point' as const, coordinates: p.coord },
     })),
   };
@@ -195,10 +206,18 @@ export default function AppPage() {
   const [gapSel, setGapSel] = useState<GapSelection>('fastest');
   const [plan, setPlan] = useState<AppPlan | null>(null);
   const [awsRegion, setAwsRegion] = useState<string | null>(null);
+  const [samLocal, setSamLocal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  // B4: "Pretend it's closed" preview on the selected path (never changes the plan)
+  const [closedPlaceId, setClosedPlaceId] = useState<string | null>(null);
+  // C3: delivery-app rule tab
+  const [deliveryExtra, setDeliveryExtra] = useState(6);
+  const [rulePlan, setRulePlan] = useState<AppPlan | null>(null);
+  const [ruleLoading, setRuleLoading] = useState(false);
+  const [ruleError, setRuleError] = useState<ApiError | null>(null);
   const [armed, setArmed] = useState<FieldKey | null>(null);
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoMsg, setGeoMsg] = useState<string | null>(null);
@@ -301,11 +320,14 @@ export default function AppPage() {
     getHealth()
       .then((h) => {
         if (!alive) return;
-        setAwsRegion(isAwsRegion(h.region) ? h.region : null);
+        const isSamLocal = h.runtime === 'sam-local';
+        setSamLocal(isSamLocal);
+        setAwsRegion(isSamLocal ? null : isAwsRegion(h.region) ? h.region : null);
         setHealthFeatures(Array.isArray(h.features) ? h.features : []);
       })
       .catch(() => {
         if (!alive) return;
+        setSamLocal(false);
         setAwsRegion(null);
         setHealthFeatures([]);
       });
@@ -393,6 +415,58 @@ export default function AppPage() {
     setGapSel('fastest');
     setError(null);
   }, []);
+
+  // the closed-place preview resets when the path or the trip changes
+  useEffect(() => {
+    setClosedPlaceId(null);
+  }, [plan, gapSel, cityId, pickup, drop]);
+
+  // C3: fetch the plan with the delivery-app rule for the chosen extra-minutes step
+  useEffect(() => {
+    if (tab !== 'delivery' || !cityId || !pickup || !drop) {
+      setRuleLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setRuleLoading(true);
+      setRuleError(null);
+      try {
+        const wire = await getPlan(
+          cityId,
+          { lat: pickup.coord[1], lon: pickup.coord[0] },
+          { lat: drop.coord[1], lon: drop.coord[0] },
+          definition,
+          deliveryExtra,
+        );
+        if (cancelled) return;
+        const cName = cityListRef.current?.find((c) => c.id === cityId)?.name ?? '';
+        setRulePlan(adaptPlan(wire, cName));
+      } catch (e) {
+        if (cancelled) return;
+        setRuleError(toApiError(e));
+      } finally {
+        if (!cancelled) setRuleLoading(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tab, cityId, pickup, drop, definition, deliveryExtra]);
+
+  // B4 preview: longest gap when the chosen place is closed, from place_spans
+  const selectedRoute = useMemo(() => (plan ? selectRoute(plan, gapSel) : null), [plan, gapSel]);
+  const closedPreview = useMemo(() => {
+    if (!selectedRoute || !closedPlaceId) return null;
+    return closedPlaceGap(selectedRoute.route, closedPlaceId);
+  }, [selectedRoute, closedPlaceId]);
+  const previewGapGeometry = useMemo(() => {
+    if (!selectedRoute || !closedPreview) return null;
+    const geom = selectedRoute.route.geometry;
+    const ratio = lineLength(geom) / Math.max(1, selectedRoute.route.distanceM);
+    return sliceLine(geom, closedPreview.startM * ratio, closedPreview.endM * ratio);
+  }, [selectedRoute, closedPreview]);
 
   // cold-start notice after 3 s
   useEffect(() => {
@@ -614,7 +688,8 @@ export default function AppPage() {
     const feasibleLimits = p.options.filter((o) => o.feasible).map((o) => o.limitM);
     const limitM = sel.limitM ?? (sel.isHelp ? 0 : feasibleLimits.length ? Math.min(...feasibleLimits) : sel.route.longestGapM);
     const selPath = pathForSelection(buildPaths(p), gapSelRef.current);
-    const pathName = sel.isHelp && selPath ? `Path ${selPath.letter}` : sel.isFastest ? 'Fastest' : 'Dhundh';
+    const pathName =
+      (sel.isHelp || sel.isBackup) && selPath ? `Path ${selPath.letter}` : sel.isFastest ? 'Fastest' : 'Dhundh';
     const startPos = pointAt(line, 0);
     const heading0 = bearingAt(line, 0);
     const now = performance.now();
@@ -888,13 +963,13 @@ export default function AppPage() {
       lineFC(selPath?.route.geometry ?? sel.route.geometry) as never,
     );
     (map.getSource(IDS.dhundhGap) as maplibregl.GeoJSONSource).setData(
-      lineFC(showDhundhGap ? sel.route.gapSegment : []) as never,
+      lineFC(closedPreview ? (previewGapGeometry ?? []) : showDhundhGap ? sel.route.gapSegment : []) as never,
     );
     (map.getSource(IDS.stops) as maplibregl.GeoJSONSource).setData(stopsFC(plan.stops) as never);
     (map.getSource(IDS.selectedPlaces) as maplibregl.GeoJSONSource).setData(
-      placesFC(selPath?.route.places ?? []) as never,
+      placesFC(sel.route.places ?? [], closedPlaceId) as never,
     );
-  }, [plan, gapSel, mapReady]);
+  }, [plan, gapSel, mapReady, closedPlaceId, closedPreview, previewGapGeometry]);
 
   // route labels (text + position from the response)
   useEffect(() => {
@@ -974,13 +1049,20 @@ export default function AppPage() {
       fast.gapSegment.length > 1 ? midpoint(fast.gapSegment) : null,
       show,
     );
+    const previewGeom = closedPreview && previewGapGeometry && previewGapGeometry.length > 1 ? previewGapGeometry : null;
     set(
       fl.dhundhGap,
-      `LONGEST GAP ${sel.route.longestGapM} m`,
-      sel.route.gapSegment.length > 1 ? midpoint(sel.route.gapSegment) : null,
-      show && showDhundhGap,
+      closedPreview ? `LONGEST GAP ${Math.round(closedPreview.longestGapM)} m` : `LONGEST GAP ${sel.route.longestGapM} m`,
+      closedPreview
+        ? previewGeom
+          ? midpoint(previewGeom)
+          : null
+        : sel.route.gapSegment.length > 1
+          ? midpoint(sel.route.gapSegment)
+          : null,
+      show && (closedPreview ? previewGeom !== null : showDhundhGap),
     );
-  }, [plan, gapSel, tab, mapReady, rideActive]);
+  }, [plan, gapSel, tab, mapReady, rideActive, closedPreview, previewGapGeometry]);
 
   // tab + ride layer visibility
   useEffect(() => {
@@ -1220,8 +1302,11 @@ export default function AppPage() {
   const selForPeek = plan ? selectRoute(plan, gapSel) : null;
   const peekPaths = useMemo(() => (plan ? buildPaths(plan) : []), [plan]);
   const peekPath = plan ? pathForSelection(peekPaths, gapSel) : null;
-  const peekHelpLabel =
-    peekPath && isHelpSelection(gapSel) ? `Path ${peekPath.letter} · chosen for more places to stop` : null;
+  const peekHelpLabel = peekPath && isHelpSelection(gapSel)
+    ? `Path ${peekPath.letter} · chosen for more places to stop`
+    : peekPath && isBackupSelection(gapSel)
+      ? `Path ${peekPath.letter} · holds ${formatLimit(peekPath.backupLimitM ?? 0)} if one place is closed`
+      : null;
 
   // ---- panel content ------------------------------------------------------
   const panelBody = (
@@ -1261,6 +1346,10 @@ export default function AppPage() {
           display={display}
           departureMin={departureMin}
           awsRegion={awsRegion}
+          samLocal={samLocal}
+          closedPlaceId={closedPlaceId}
+          onClosePlace={setClosedPlaceId}
+          previewGapM={closedPreview ? closedPreview.longestGapM : null}
         />
       ) : tab === 'rider' ? (
         plan ? (
@@ -1271,6 +1360,7 @@ export default function AppPage() {
               departureMin={departureMin}
               ride={{ active: rideActive, store: rideStoreRef.current.store }}
             />
+            <Briefing plan={plan} gapSel={gapSel} rideActive={rideActive} />
             <p className="text-center text-[15px] leading-relaxed text-mist/75">
               One-thumb view for the rider. The next mapped stop, the gap ahead and the distance update as the ride
               moves along the selected route.
@@ -1279,6 +1369,18 @@ export default function AppPage() {
         ) : (
           <p className="text-[15px] text-mist/75">Pick a pickup and a drop to see the rider view.</p>
         )
+      ) : tab === 'delivery' ? (
+        <DeliveryAppsPanel
+          city={city}
+          pickup={pickup}
+          drop={drop}
+          departureMin={departureMin}
+          plan={rulePlan && rulePlan.city === cityId ? rulePlan : null}
+          loading={ruleLoading}
+          error={ruleError}
+          extraMinutes={deliveryExtra}
+          onExtraMinutes={setDeliveryExtra}
+        />
       ) : tab === 'customer' ? (
         plan ? (
           <div className="flex flex-col items-center gap-4 py-1">
@@ -1467,7 +1569,7 @@ export default function AppPage() {
     plan && selForPeek && selForPeek.route.geometry.length > 1 && !loading && !error,
   );
   const plannedRideName =
-    selForPeek && selForPeek.isHelp && peekPath
+    selForPeek && (selForPeek.isHelp || selForPeek.isBackup) && peekPath
       ? `Path ${peekPath.letter}`
       : selForPeek?.isFastest
         ? 'Fastest'

@@ -96,6 +96,9 @@ export interface WireFastest {
   stops_along: WireStopAlong[];
   near_spans?: [number, number][];
   places?: WirePlace[];
+  backup_gap_m?: number;
+  backup_worst_place_id?: string | null;
+  place_spans?: Record<string, [number, number][]> | null;
 }
 
 export interface WireOption {
@@ -110,6 +113,9 @@ export interface WireOption {
   stops_along: WireStopAlong[] | null;
   near_spans?: [number, number][] | null;
   places?: WirePlace[] | null;
+  backup_gap_m?: number | null;
+  backup_worst_place_id?: string | null;
+  place_spans?: Record<string, [number, number][]> | null;
   corridor_used_km: number | null;
 }
 
@@ -123,7 +129,28 @@ export interface WireHelpRoute {
   stops_along: WireStopAlong[];
   near_spans?: [number, number][];
   places?: WirePlace[];
+  backup_gap_m?: number;
+  backup_worst_place_id?: string | null;
+  place_spans?: Record<string, [number, number][]> | null;
   corridor_used_km: number | null;
+}
+
+export interface WireBackupRoute extends WireHelpRoute {
+  limit_m: number;
+}
+
+export interface WireRecommended {
+  path: string;
+  minutes: number;
+  extra_minutes: number;
+  distance_m: number;
+  extra_distance_m: number;
+  longest_gap_m: number;
+  fastest_longest_gap_m: number;
+  backup_gap_m: number | null;
+  places: number;
+  spots: number;
+  changed: boolean;
 }
 
 export interface WirePlan {
@@ -139,6 +166,9 @@ export interface WirePlan {
   partial?: boolean;
   help_routes?: WireHelpRoute[];
   help_partial?: boolean;
+  backup_routes?: WireBackupRoute[];
+  backup_partial?: boolean;
+  recommended?: WireRecommended;
   computed_ms: number;
   cold_start: boolean;
 }
@@ -283,6 +313,8 @@ interface WireHealth {
   cities_loaded: string[];
   /** Added later (e.g. "conditions"); missing on older deployments. */
   features?: string[];
+  /** "sam-local" when the handler runs under `sam local`; missing otherwise. */
+  runtime?: string;
 }
 
 export interface WireConditions {
@@ -339,8 +371,9 @@ export interface LatLon {
 const PLAN_CACHE_LIMIT = 20;
 const planCache = new Map<string, WirePlan>();
 
-function planKey(city: string, pickup: LatLon, drop: LatLon, definition: string): string {
-  return `${city}:${definition}:${pickup.lat.toFixed(5)},${pickup.lon.toFixed(5)}:${drop.lat.toFixed(5)},${drop.lon.toFixed(5)}`;
+function planKey(city: string, pickup: LatLon, drop: LatLon, definition: string, maxExtraMinutes?: number): string {
+  const extra = maxExtraMinutes === undefined ? '' : `:mx${maxExtraMinutes}`;
+  return `${city}:${definition}:${pickup.lat.toFixed(5)},${pickup.lon.toFixed(5)}:${drop.lat.toFixed(5)},${drop.lon.toFixed(5)}${extra}`;
 }
 
 /** Wire-format POST /plan. Coordinates are rounded to 5 decimals before leaving the browser. */
@@ -349,23 +382,26 @@ export async function getPlan(
   pickup: LatLon,
   drop: LatLon,
   definition: 'A' | 'B' | 'P' = 'B',
+  maxExtraMinutes?: number,
 ): Promise<WirePlan> {
   const p = { lat: roundCoord(pickup.lat, 5), lon: roundCoord(pickup.lon, 5) };
   const d = { lat: roundCoord(drop.lat, 5), lon: roundCoord(drop.lon, 5) };
   if (![p.lat, p.lon, d.lat, d.lon].every(Number.isFinite)) {
     throw new ApiError('invalid_request');
   }
-  const key = planKey(city, p, d, definition);
+  const key = planKey(city, p, d, definition, maxExtraMinutes);
   const hit = planCache.get(key);
   if (hit) {
     planCache.delete(key);
     planCache.set(key, hit);
     return hit;
   }
+  const body: Record<string, unknown> = { city, pickup: p, drop: d, definition };
+  if (maxExtraMinutes !== undefined) body.max_extra_minutes = maxExtraMinutes;
   const wire = await fetchJson<WirePlan>('/plan', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ city, pickup: p, drop: d, definition }),
+    body: JSON.stringify(body),
   });
   planCache.set(key, wire);
   while (planCache.size > PLAN_CACHE_LIMIT) {
@@ -413,6 +449,15 @@ export interface PlanRoute {
   /** null for old-format data (no `places` field in the response). */
   places: PlanPlace[] | null;
   nearSpans: [number, number][];
+  /** null for old-format data (no `backup_gap_m` field in the response). */
+  backupGapM: number | null;
+  backupWorstPlaceId: string | null;
+  /** place id -> stretches [from_m, to_m] where the path is within reach of it. */
+  placeSpans: Record<string, [number, number][]> | null;
+}
+
+export interface PlanBackupRoute extends PlanRoute {
+  limitM: number;
 }
 
 export interface PlanOption {
@@ -430,6 +475,9 @@ export interface PlanOption {
   stopsAlong: PlanStopAlong[];
   places: PlanPlace[] | null;
   nearSpans: [number, number][];
+  backupGapM: number | null;
+  backupWorstPlaceId: string | null;
+  placeSpans: Record<string, [number, number][]> | null;
   corridorUsedKm: number | null;
 }
 
@@ -447,6 +495,9 @@ export interface AppPlan {
   partial: boolean;
   helpRoutes: PlanRoute[];
   helpPartial: boolean;
+  backupRoutes: PlanBackupRoute[];
+  backupPartial: boolean;
+  recommended: WireRecommended | null;
   computedMs: number;
   coldStart: boolean;
 }
@@ -501,6 +552,39 @@ function adaptSpans(list: [number, number][] | null | undefined): [number, numbe
   return list.map((s) => [s[0], s[1]] as [number, number]);
 }
 
+function adaptPlaceSpans(
+  spans: Record<string, [number, number][]> | null | undefined,
+): Record<string, [number, number][]> | null {
+  if (!spans || typeof spans !== 'object' || Array.isArray(spans)) return null;
+  const out: Record<string, [number, number][]> = {};
+  for (const [id, list] of Object.entries(spans)) {
+    if (!Array.isArray(list)) continue;
+    out[id] = list
+      .filter((s) => Array.isArray(s) && s.length >= 2)
+      .map((s) => [Number(s[0]), Number(s[1])] as [number, number]);
+  }
+  return out;
+}
+
+interface BackupFields {
+  backupGapM: number | null;
+  backupWorstPlaceId: string | null;
+  placeSpans: Record<string, [number, number][]> | null;
+}
+
+function adaptBackupFields(w: {
+  backup_gap_m?: number | null;
+  backup_worst_place_id?: string | null;
+  place_spans?: Record<string, [number, number][]> | null;
+}): BackupFields {
+  const has = typeof w.backup_gap_m === 'number' && Number.isFinite(w.backup_gap_m);
+  return {
+    backupGapM: has ? (w.backup_gap_m as number) : null,
+    backupWorstPlaceId: has && typeof w.backup_worst_place_id === 'string' ? w.backup_worst_place_id : null,
+    placeSpans: has ? adaptPlaceSpans(w.place_spans) : null,
+  };
+}
+
 function stopKind(kind: string): Stop['kind'] {
   if (kind === 'hospital') return 'hospital';
   if (kind === 'fuel') return 'fuel_24h';
@@ -522,9 +606,13 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     stopsAlong: adaptAlong(f.stops_along),
     places: adaptPlaces(f.places),
     nearSpans: adaptSpans(f.near_spans),
+    ...adaptBackupFields(f),
   };
   const options: PlanOption[] = wire.options.map((o) => {
     const feasible = Boolean(o.feasible) && o.geometry !== null && o.minutes !== null;
+    const backup = feasible
+      ? adaptBackupFields(o)
+      : { backupGapM: null, backupWorstPlaceId: null, placeSpans: null };
     return {
       limitM: o.limit_m,
       feasible,
@@ -540,10 +628,11 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
       stopsAlong: feasible ? adaptAlong(o.stops_along) : [],
       places: feasible ? adaptPlaces(o.places) : null,
       nearSpans: feasible ? adaptSpans(o.near_spans) : [],
+      ...backup,
       corridorUsedKm: feasible ? o.corridor_used_km : null,
     };
   });
-  const helpRoutes: PlanRoute[] = (wire.help_routes ?? []).map((h) => ({
+  const adaptRoute = (h: WireHelpRoute): PlanRoute => ({
     minutes: h.minutes,
     distanceM: h.distance_m,
     distanceKm: h.distance_m / 1000,
@@ -555,6 +644,12 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     stopsAlong: adaptAlong(h.stops_along),
     places: adaptPlaces(h.places),
     nearSpans: adaptSpans(h.near_spans),
+    ...adaptBackupFields(h),
+  });
+  const helpRoutes: PlanRoute[] = (wire.help_routes ?? []).map(adaptRoute);
+  const backupRoutes: PlanBackupRoute[] = (wire.backup_routes ?? []).map((b) => ({
+    ...adaptRoute(b),
+    limitM: b.limit_m,
   }));
   const stops: AppStop[] = wire.stops.map((s) => ({
     id: `${s.lat.toFixed(5)},${s.lon.toFixed(5)}`,
@@ -577,6 +672,9 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     partial: Boolean(wire.partial),
     helpRoutes,
     helpPartial: Boolean(wire.help_partial),
+    backupRoutes,
+    backupPartial: Boolean(wire.backup_partial),
+    recommended: wire.recommended ?? null,
     computedMs: wire.computed_ms,
     coldStart: Boolean(wire.cold_start),
   };
@@ -585,11 +683,18 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
 /** A help route has no gap limit; its selection is `help-<index>` into plan.helpRoutes. */
 export type HelpSelection = `help-${number}`;
 
-/** Selection: the "Fastest" step, a gap limit in metres, or a help route. */
-export type GapSelection = number | 'fastest' | HelpSelection;
+/** A backup route holds a limit if any one place is closed; `backup-<index>` into plan.backupRoutes. */
+export type BackupSelection = `backup-${number}`;
+
+/** Selection: the "Fastest" step, a gap limit in metres, a help route or a backup route. */
+export type GapSelection = number | 'fastest' | HelpSelection | BackupSelection;
 
 export function isHelpSelection(s: GapSelection): s is HelpSelection {
   return typeof s === 'string' && s.startsWith('help-');
+}
+
+export function isBackupSelection(s: GapSelection): s is BackupSelection {
+  return typeof s === 'string' && s.startsWith('backup-');
 }
 
 export function optionAsRoute(o: PlanOption): PlanRoute | null {
@@ -606,6 +711,9 @@ export function optionAsRoute(o: PlanOption): PlanRoute | null {
     stopsAlong: o.stopsAlong,
     places: o.places,
     nearSpans: o.nearSpans,
+    backupGapM: o.backupGapM,
+    backupWorstPlaceId: o.backupWorstPlaceId,
+    placeSpans: o.placeSpans,
   };
 }
 
@@ -614,12 +722,13 @@ export interface SelectedOption {
   route: PlanRoute;
   isFastest: boolean;
   isHelp: boolean;
+  isBackup: boolean;
   extraMinutes: number;
   limitM: number | null;
   feasible: boolean;
 }
 
-/** Read the selected slider step or help route as a route, falling back to the fastest route. */
+/** Read the selected slider step, help route or backup route as a route, falling back to the fastest route. */
 export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOption {
   if (isHelpSelection(selection)) {
     const idx = Number(selection.slice('help-'.length));
@@ -630,6 +739,22 @@ export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOpt
         route,
         isFastest: false,
         isHelp: true,
+        isBackup: false,
+        extraMinutes: Math.max(0, Math.round((route.minutes - plan.fastest.minutes) * 10) / 10),
+        limitM: null,
+        feasible: true,
+      };
+    }
+  } else if (isBackupSelection(selection)) {
+    const idx = Number(selection.slice('backup-'.length));
+    const route = Number.isInteger(idx) ? plan.backupRoutes[idx] : undefined;
+    if (route) {
+      return {
+        selection,
+        route,
+        isFastest: false,
+        isHelp: false,
+        isBackup: true,
         extraMinutes: Math.max(0, Math.round((route.minutes - plan.fastest.minutes) * 10) / 10),
         limitM: null,
         feasible: true,
@@ -644,6 +769,7 @@ export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOpt
         route,
         isFastest: false,
         isHelp: false,
+        isBackup: false,
         extraMinutes: opt.extraMinutes ?? Math.max(0, route.minutes - plan.fastest.minutes),
         limitM: opt.limitM,
         feasible: true,
@@ -655,10 +781,73 @@ export function selectRoute(plan: AppPlan, selection: GapSelection): SelectedOpt
     route: plan.fastest,
     isFastest: true,
     isHelp: false,
+    isBackup: false,
     extraMinutes: 0,
     limitM: null,
     feasible: true,
   };
+}
+
+/** "2.0 km" / "800 m" for a backup route's held limit. */
+export function formatBackupLimit(m: number): string {
+  if (m >= 1000) return `${(m / 1000).toFixed(1)} km`;
+  return `${m} m`;
+}
+
+export interface GapFromSpans {
+  longestGapM: number;
+  startM: number;
+  endM: number;
+}
+
+/** Longest gap from a set of near-place stretches (metres along the route). */
+export function gapFromSpans(spans: [number, number][], totalM: number): GapFromSpans {
+  if (spans.length === 0) return { longestGapM: totalM, startM: 0, endM: totalM };
+  const ordered = [...spans].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: [number, number][] = [];
+  for (const [f, t] of ordered) {
+    const last = merged[merged.length - 1];
+    if (last && f <= last[1]) {
+      if (t > last[1]) last[1] = t;
+    } else {
+      merged.push([f, t]);
+    }
+  }
+  let best = Math.max(0, merged[0][0]);
+  let bestStart = 0;
+  let bestEnd = merged[0][0];
+  let prevEnd = merged[0][1];
+  for (let i = 1; i < merged.length; i++) {
+    const gap = merged[i][0] - prevEnd;
+    if (gap > best) {
+      best = gap;
+      bestStart = prevEnd;
+      bestEnd = merged[i][0];
+    }
+    if (merged[i][1] > prevEnd) prevEnd = merged[i][1];
+  }
+  const tail = totalM - prevEnd;
+  if (tail > best) {
+    best = tail;
+    bestStart = prevEnd;
+    bestEnd = totalM;
+  }
+  return { longestGapM: best, startM: bestStart, endM: bestEnd };
+}
+
+/**
+ * The longest gap when one place on the route is closed, calculated in the
+ * browser from `place_spans`. Returns null for old-format data or an unknown id.
+ */
+export function closedPlaceGap(route: PlanRoute, closedId: string): GapFromSpans | null {
+  if (!route.placeSpans) return null;
+  if (!(closedId in route.placeSpans)) return null;
+  const spans: [number, number][] = [];
+  for (const [id, list] of Object.entries(route.placeSpans)) {
+    if (id === closedId) continue;
+    for (const s of list) spans.push(s);
+  }
+  return gapFromSpans(spans, route.distanceM);
 }
 
 /**
@@ -709,7 +898,10 @@ export interface ComparisonPath {
   /** Feasible limits whose route has exactly this coordinate list, tightest first. */
   limits: number[];
   helpIndex: number | null;
-  /** Selection that picks this path: 'fastest', the tightest limit, or a help route. */
+  backupIndex: number | null;
+  /** Limit a backup route holds if any one place is closed; null otherwise. */
+  backupLimitM: number | null;
+  /** Selection that picks this path: 'fastest', the tightest limit, a help route or a backup route. */
   selection: GapSelection;
 }
 
@@ -728,20 +920,33 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
     isFastest: boolean;
     limits: number[];
     helpIndex: number | null;
+    backupIndex: number | null;
+    backupLimitM: number | null;
   }
   const entries: Entry[] = [];
   const byKey = new Map<string, Entry>();
-  const add = (route: PlanRoute, isFastest: boolean, limit: number | null, helpIndex: number | null) => {
+  const add = (
+    route: PlanRoute,
+    isFastest: boolean,
+    limit: number | null,
+    helpIndex: number | null,
+    backupIndex: number | null = null,
+    backupLimitM: number | null = null,
+  ) => {
     const key = geometryKey(route.geometry);
     let e = byKey.get(key);
     if (!e) {
-      e = { key, route, isFastest, limits: [], helpIndex };
+      e = { key, route, isFastest, limits: [], helpIndex, backupIndex, backupLimitM };
       byKey.set(key, e);
       entries.push(e);
     } else {
       if (isFastest) e.isFastest = true;
       if (helpIndex !== null && e.helpIndex === null && e.limits.length === 0 && !e.isFastest) {
         e.helpIndex = helpIndex;
+      }
+      if (backupIndex !== null && e.backupIndex === null) {
+        e.backupIndex = backupIndex;
+        e.backupLimitM = backupLimitM;
       }
     }
     if (limit !== null) e.limits.push(limit);
@@ -753,6 +958,7 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
     if (r) add(r, false, o.limitM, null);
   }
   plan.helpRoutes.forEach((r, i) => add(r, false, null, i));
+  plan.backupRoutes.forEach((r, i) => add(r, false, null, null, i, r.limitM));
 
   const fastestEntry = entries.find((e) => e.isFastest) ?? entries[0];
   const rest = entries
@@ -769,7 +975,9 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
         ? limits[0]
         : e.helpIndex !== null
           ? (`help-${e.helpIndex}` as HelpSelection)
-          : 'fastest';
+          : e.backupIndex !== null
+            ? (`backup-${e.backupIndex}` as BackupSelection)
+            : 'fastest';
     const places = e.route.places;
     const placeCount = places !== null ? places.length : e.route.stopsAlong.length;
     const spotCount = places !== null ? countSeparateSpots(places) : null;
@@ -786,6 +994,8 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
       isFastest: e.isFastest,
       limits,
       helpIndex: e.helpIndex,
+      backupIndex: e.backupIndex,
+      backupLimitM: e.backupLimitM,
       selection,
     };
   });
@@ -793,13 +1003,17 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
   return result;
 }
 
-/** The comparison path that a selection (fastest, a limit, or a help route) points at. */
+/** The comparison path that a selection (fastest, a limit, a help route or a backup route) points at. */
 export function pathForSelection(paths: ComparisonPath[], selection: GapSelection): ComparisonPath | null {
   if (paths.length === 0) return null;
   if (selection === 'fastest') return paths.find((p) => p.isFastest) ?? paths[0];
   if (isHelpSelection(selection)) {
     const idx = Number(selection.slice('help-'.length));
     return paths.find((p) => p.helpIndex === idx) ?? paths.find((p) => p.isFastest) ?? paths[0];
+  }
+  if (isBackupSelection(selection)) {
+    const idx = Number(selection.slice('backup-'.length));
+    return paths.find((p) => p.backupIndex === idx) ?? paths.find((p) => p.isFastest) ?? paths[0];
   }
   return paths.find((p) => p.limits.includes(selection)) ?? paths.find((p) => p.isFastest) ?? paths[0];
 }

@@ -39,14 +39,14 @@ const LAYERS = [
   {
     index: '01',
     title: 'A limit on the gap',
-    description: `Say “never more than ${DEFAULT_LIMIT} without a stop.” Dhundh finds the quickest route that keeps that promise.`,
+    description: `Say “never more than ${DEFAULT_LIMIT} without a stop.” Dhundh finds the quickest route that keeps that promise. Measured airport visibility and current air quality are shown beside the routes.`,
     why: 'Not a guess among a few options: the quickest route that obeys the limit, on the mapped data.',
   },
   {
     index: '02',
     title: 'Minutes for metres',
     description:
-      'Every route costs time. Dhundh shows the trade: how many extra minutes buy how many fewer metres between stops.',
+      'Every route costs time. Dhundh shows the trade: how many extra minutes buy how many fewer metres between stops. It also shows what happens if one of those places is closed.',
     why: 'You choose the point on the curve.',
   },
   {

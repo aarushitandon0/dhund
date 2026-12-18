@@ -304,6 +304,235 @@ def near_help(s, t, weight, g=None, corridor_km=None, deadline=None, allow_no_co
     return None
 
 
+# ---------------------------------------------------------------------------
+# Backup-limited search: stays within L even if any one place is closed
+# ---------------------------------------------------------------------------
+
+def backup_step(g1, p, g2, length, places):
+    """Advance the (g1, p, g2) state by one edge of `length` metres.
+
+    g1 = metres since the last place
+    p  = that place, or None if the last reset node had two or more places
+    g2 = metres since the last place other than p
+    places = place ids near the new node (empty when the node has none)
+    """
+    g1 += length
+    g2 += length
+    if not places:
+        return g1, p, g2
+    if len(places) >= 2:
+        return 0, None, 0
+    q = places[0]
+    if q == p:
+        return 0, p, g2  # same place again: the backup distance keeps growing
+    return 0, q, g1  # new place: the backup is whatever came before it
+
+
+def backup_dominates(a, b):
+    """True when state a (popped earlier, so not slower) is at least as good as b.
+
+    a, b = (g1, p, g2) at the same node.
+    """
+    return a[2] <= b[0] or (a[1] == b[1] and a[0] <= b[0] and a[2] <= b[2])
+
+
+def _reverse_times(g, t, inside, cache_key, deadline=None):
+    """Shortest time from every corridor node to t (Dijkstra on the reversed graph).
+
+    Only nodes inside the corridor are expanded, so the heuristic is exact for
+    the subgraph the backup search actually uses (admissible and consistent).
+    Cached on the graph for the last (t, corridor) pair.
+    """
+    cache = getattr(g, "_reverse_h", None)
+    if cache is not None and cache[0] == cache_key:
+        return cache[1]
+    rev = getattr(g, "_rev_adj", None)
+    if rev is None:
+        rev = [[] for _ in range(len(g.nodes))]
+        for u, edges in enumerate(g.adj):
+            for w, _length, time in edges:
+                rev[w].append((u, time))
+        try:
+            g._rev_adj = rev
+        except Exception:  # noqa: BLE001
+            pass
+    n = len(g.nodes)
+    dist = [math.inf] * n
+    dist[t] = 0.0
+    heap = [(0.0, t)]
+    inside_cache = {} if inside is not None else None
+    pops = 0
+    while heap:
+        pops += 1
+        if deadline is not None and pops % DEADLINE_CHECK_POPS == 0 and _time.monotonic() > deadline:
+            raise SearchTimeout("backup-limited search ran past its deadline")
+        d, v = heapq.heappop(heap)
+        if d > dist[v]:
+            continue
+        for u, time in rev[v]:
+            if inside is not None:
+                ok = inside_cache.get(u)
+                if ok is None:
+                    ok = inside(u)
+                    inside_cache[u] = ok
+                if not ok:
+                    continue
+            nd = d + time
+            if nd < dist[u]:
+                dist[u] = nd
+                heapq.heappush(heap, (nd, u))
+    try:
+        g._reverse_h = (cache_key, dist)
+    except Exception:  # noqa: BLE001
+        pass
+    return dist
+
+
+def _backup_limited_once(s, t, L, g, inside, node_places, deadline=None, corridor_key=None):
+    adj = g.adj
+    n = len(g.nodes)
+
+    if s == t:
+        return {"path": [s], "time_s": 0.0, "length_m": 0.0}
+
+    # Flat label records. Parent pointers are indexes into these lists.
+    rec_time = []
+    rec_g1 = []
+    rec_p = []
+    rec_g2 = []
+    rec_node = []
+    rec_parent = []
+    rec_len = []  # total length from start to this label
+
+    heap = []
+
+    # A* heuristic: the plain fastest time from each node to t inside the same
+    # corridor (admissible and consistent, so the result is exact; nodes that
+    # cannot reach t inside the corridor are never pushed).
+    h = _reverse_times(g, t, inside, (t, corridor_key), deadline=deadline)
+    if h[s] == math.inf:
+        return None
+
+    # start: (0, None, 0); the pickup counts as a place to start from
+    rec_time.append(0.0)
+    rec_g1.append(0.0)
+    rec_p.append(None)
+    rec_g2.append(0.0)
+    rec_node.append(s)
+    rec_parent.append(-1)
+    rec_len.append(0.0)
+    heapq.heappush(heap, (h[s], 0))
+    settled = [None] * n  # node -> list of non-dominated (g1, p, g2) popped earlier
+    inside_cache = {} if inside is not None else None
+    pops = 0
+
+    while heap:
+        pops += 1
+        if deadline is not None and pops % DEADLINE_CHECK_POPS == 0 and _time.monotonic() > deadline:
+            raise SearchTimeout("backup-limited search ran past its deadline")
+        _f, idx = heapq.heappop(heap)
+        tm = rec_time[idx]
+        v = rec_node[idx]
+        g1 = rec_g1[idx]
+        p = rec_p[idx]
+        g2 = rec_g2[idx]
+        sv = settled[v]
+        if sv is not None:
+            dominated = False
+            for a1, ap, a2 in sv:
+                # the same rule as backup_dominates((a1, ap, a2), (g1, p, g2))
+                if a2 <= g1 or (ap == p and a1 <= g1 and a2 <= g2):
+                    dominated = True
+                    break
+            if dominated:
+                continue
+            sv.append((g1, p, g2))
+        else:
+            settled[v] = [(g1, p, g2)]
+
+        if v == t:
+            path = []
+            i = idx
+            while i != -1:
+                path.append(rec_node[i])
+                i = rec_parent[i]
+            path.reverse()
+            return {"path": path, "time_s": tm, "length_m": rec_len[idx]}
+
+        if inside is not None:
+            ok = inside_cache.get(v)
+            if ok is None:
+                ok = inside(v)
+                inside_cache[v] = ok
+            if not ok:
+                continue  # only expand nodes inside the corridor
+
+        base_len = rec_len[idx]
+        for w, length, time in adj[v]:
+            # Only take an edge if g2 + length <= L (checked on arrival, before any reset).
+            if g2 + length > L:
+                continue
+            places = node_places.get(w) if node_places else None
+            ng1, np, ng2 = backup_step(g1, p, g2, length, places)
+            nt = tm + time
+            sw = settled[w]
+            if sw is not None:
+                dominated = False
+                for a1, ap, a2 in sw:
+                    if a2 <= ng1 or (ap == np and a1 <= ng1 and a2 <= ng2):
+                        dominated = True
+                        break
+                if dominated:
+                    continue
+            hw = h[w]
+            if hw == math.inf:
+                continue  # w cannot reach t
+            nidx = len(rec_node)
+            rec_time.append(nt)
+            rec_g1.append(ng1)
+            rec_p.append(np)
+            rec_g2.append(ng2)
+            rec_node.append(w)
+            rec_parent.append(idx)
+            rec_len.append(base_len + length)
+            heapq.heappush(heap, (nt + hw, nidx))
+    return None
+
+
+def backup_limited(
+    s, t, L, g=None, node_places=None, corridor_km=None, deadline=None, allow_no_corridor=False, attempts=None
+):
+    """Quickest path that stays within L metres of a place even if any one place is closed.
+
+    Label-setting search over states (time, g1, p, g2) with the dominance rule
+    `backup_dominates`. `node_places` maps node id -> place ids near that node
+    (a dict; nodes not in it have no places). The corridor and deadline style
+    match gap_limited: corridor_km, then 2 * corridor_km, and no corridor only
+    when allow_no_corridor is True. The deadline (a time.monotonic() value) is
+    checked every DEADLINE_CHECK_POPS pops and raises SearchTimeout.
+    Returns {path, time_s, length_m, corridor_used_km} or None.
+    """
+    if g is None:
+        g = get_graph()
+    attempts_list = [corridor_km, corridor_km * 2.0 if corridor_km is not None else None]
+    if allow_no_corridor:
+        attempts_list.append(None)
+    tried = []
+    for c in attempts_list:
+        if c in tried:
+            continue
+        tried.append(c)
+        if attempts is not None:
+            attempts.append(c)
+        res = _backup_limited_once(
+            s, t, L, g, _corridor_checker(g, s, t, c), node_places, deadline=deadline, corridor_key=c
+        )
+        if res is not None:
+            res["corridor_used_km"] = c
+            return res
+    return None
+
+
 def path_polyline(path, g=None):
     """Lat/lon points for a node path."""
     if g is None:

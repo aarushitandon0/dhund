@@ -9,7 +9,7 @@ export default function StoryFooter() {
       <div className="mx-auto max-w-6xl px-0">
         <span className="blink-square blink-square-light mb-8" aria-hidden="true" />
         <h2 className="display max-w-3xl text-[clamp(2.3rem,6vw,4.6rem)] text-frost">
-          Fog is coming. Plan for a place to stop.
+          Fog is coming. Give every rider a better plan.
         </h2>
 
         <div className="mt-10 flex flex-wrap items-center gap-4">
@@ -22,11 +22,12 @@ export default function StoryFooter() {
               <path d="M2.5 9.5 9.5 2.5M4 2.5h5.5V8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </Link>
-          <span className="mono-label text-[10px] text-mist/70">Captured from the live router</span>
+          <span className="mono-label text-[10px] text-mist/70">REAL ROUTER RESULTS</span>
         </div>
         <p className="mt-5 max-w-xl text-[0.82rem] leading-relaxed text-mist/70">
-          Delhi and Lucknow, whole cities. Travel times without live traffic. Mapped places only; OpenStreetMap may be
-          missing some. Visibility counter is illustrative. Map data © OpenStreetMap contributors.
+          Delhi and Lucknow, whole cities. Travel times without live traffic. Mapped places only: OpenStreetMap may be
+          missing some, and opening hours are not confirmed. Conditions are for the whole area, not for one road; air
+          quality is modelled. Visibility counter is illustrative. Map data © OpenStreetMap contributors.
         </p>
 
         <div className="mt-16 flex flex-col gap-6 border-t border-white/10 pt-8 sm:flex-row sm:items-center sm:justify-between">
@@ -34,7 +35,7 @@ export default function StoryFooter() {
           <div className="flex flex-col gap-1.5 sm:items-end">
             <span className="font-mono text-[11px] text-mist/75">{mapCredit()}</span>
             <span className="mono-label text-[9.5px] text-mist/70">
-              Captured from the live router · {getStoryMeta().capturedAt.slice(0, 10)}
+              REAL ROUTER RESULTS · {getStoryMeta().capturedAt.slice(0, 10)}
             </span>
           </div>
         </div>

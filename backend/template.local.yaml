@@ -1,0 +1,39 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Dhundh API run locally with AWS SAM (no AWS account, no S3 bucket).
+
+Resources:
+  DhundhApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+          - http://127.0.0.1:5173
+          - http://localhost:4173
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - content-type
+        MaxAge: 600
+
+  DhundhFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/local/
+      Handler: app.handler
+      Runtime: python3.12
+      MemorySize: 2048
+      Timeout: 29
+      Environment:
+        Variables:
+          DHUNDH_LOCAL_DATA_DIR: /var/task/data
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DhundhApi
+            Path: /{proxy+}
+            Method: ANY

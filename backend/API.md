@@ -45,6 +45,9 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 `features` lists optional routes the deployment supports; `"conditions"` means `GET /conditions`
 exists. Clients must call `/conditions` only when it is listed, because older deployments do not
 have it (and do not have the `features` field at all).
+When the handler runs under `sam local` (`AWS_SAM_LOCAL=true`), the response also has
+`"runtime": "sam-local"`. The field is absent otherwise. The `region` value under `sam local` can
+look like a real region, so clients must check `runtime` first.
 
 ## `GET /cities`
 
@@ -87,7 +90,8 @@ Request body (at most 4 KB):
   "city": "lucknow",
   "pickup": { "lat": 26.8467, "lon": 80.9462 },
   "drop": { "lat": 26.876, "lon": 80.927 },
-  "definition": "B"
+  "definition": "B",
+  "max_extra_minutes": 6
 }
 ```
 
@@ -96,6 +100,9 @@ Request body (at most 4 KB):
 - `definition`: optional, `"A"`, `"B"` or `"P"`, default `"B"`. `"P"` counts B's stops plus mapped
   parking areas and is available only when the city's `definitions` lists `"P"`; otherwise the
   request returns `400 invalid_request`.
+- `max_extra_minutes`: optional, a number from `0` to `15` (inclusive). Any other value (a string,
+  boolean, `null`, or a number outside that range) returns `400 invalid_request`. When present,
+  the response adds `recommended` (see below).
 - Each point must be inside the city's bounding box and within 300 m of a mapped road.
 - Straight-line pickup-to-drop distance must be at most 8,000 m.
 
@@ -114,7 +121,10 @@ Response 200:
                "stops_along": [ { "at_m": 930, "name": "...", "kind": "hospital", "hours_confirmed": true } ],
                "near_spans": [[0.0, 121.2], [970.6, 1104.9]],
                "places": [ { "id": "node/123", "name": "City Hospital", "kind": "hospital",
-                             "hours_tagged_24_7": false, "lat": 26.85, "lon": 80.94, "at_m": 970 } ] },
+                             "hours_tagged_24_7": false, "lat": 26.85, "lon": 80.94, "at_m": 970 } ],
+               "backup_gap_m": 3795,
+               "backup_worst_place_id": "way/1419507118",
+               "place_spans": { "node/123": [[970.6, 1104.9]] } },
   "options": [
     { "limit_m": 3000, "feasible": true, "reason": null, "minutes": 8.4, "extra_minutes": 0.0,
       "distance_m": 4439, "longest_gap_m": 2800, "geometry": [...], "gap_segment": {...},
@@ -132,6 +142,19 @@ Response 200:
       "near_spans": [...], "places": [...], "corridor_used_km": 2 }
   ],
   "help_partial": false,
+  "backup_routes": [
+    { "limit_m": 1500, "minutes": 15.1, "extra_minutes": 6.7, "distance_m": 6500,
+      "longest_gap_m": 958, "geometry": [...], "gap_segment": {...}, "stops_along": [...],
+      "near_spans": [...], "places": [...], "backup_gap_m": 1428,
+      "backup_worst_place_id": "node/456",
+      "place_spans": { "node/456": [[3000.0, 3100.0]] }, "corridor_used_km": 2 }
+  ],
+  "backup_partial": false,
+  "recommended": {
+    "path": "backup-0", "minutes": 15.1, "extra_minutes": 6.7, "distance_m": 6500,
+    "extra_distance_m": 2061, "longest_gap_m": 958, "fastest_longest_gap_m": 2811,
+    "backup_gap_m": 1428, "places": 7, "spots": 5, "changed": true
+  },
   "computed_ms": 640,
   "cold_start": false
 }
@@ -191,7 +214,44 @@ Fields:
   unchanged: it covers the fastest route and the feasible options, not help routes.
 - `help_partial`: `true` when the 3-second help budget ran out before every weight was tried;
   routes that finished are still returned. It is separate from `partial`.
-- **Older deployments do not have `near_spans`, `places`, `help_routes` or `help_partial`.**
+- `backup_gap_m` (on `fastest`, every feasible option, every help route and every backup route):
+  the worst longest gap over every case where exactly one of the route's places is closed. A
+  place is a merged place (same kind, within 60 m, same or missing name), and the merge groups
+  are computed for the whole city, independent of the route; the `places` list itself is
+  unchanged. For each reset node, the places within 100 m are taken; a reset node near two
+  places still resets when one closes, and a reset node left with no place by a rounding edge
+  case gets its nearest stop. Same start, end and arrival rules as `longest_gap_m`. A route with
+  no places has `backup_gap_m` equal to `longest_gap_m` and `backup_worst_place_id: null`.
+- `backup_worst_place_id`: the `id` of the place whose closure gives the largest gap (one of
+  the route's `places` ids), or `null`.
+- `place_spans`: object mapping each place id on the route to `[[from_m, to_m], ...]`, the
+  stretches where the path is within reach (100 m) of that place, rounded to 0.1 m. Closing a
+  place removes its stretches; the longest gap can be recomputed from the remaining spans.
+- `backup_routes`: a separate list (never inside `options`) of up to 2 routes that stay within
+  their own limit even if any one place is closed. Each is found by a label-setting search over
+  states `(time, g1, p, g2)` (metres since the last place, that place or `None` after a node
+  with two or more places, metres since the last place other than `p`), run after the other
+  searches with the 2 km then 4 km corridor, the same deadline style and its own 6-second total
+  budget. Limits are tried large to small; once one has no route, smaller ones are not tried;
+  an optimum that already holds a smaller limit is reused. Each item has the same fields as a
+  help route plus `limit_m` (the tightest limit it was found or reused for) and the three backup
+  fields. A route is kept only if it is at most 8 minutes slower than `fastest`, its node path
+  is not the same as another returned route, and its backup gap is at least 25% shorter than
+  that of every returned path as quick or quicker; at most 2 are kept, with the shortest backup
+  gaps. An empty list is a correct result. Backup routes do not change `stops`.
+- `backup_partial`: `true` when the 6-second backup budget ran out before every limit was tried;
+  routes that finished are still returned. It is separate from `partial`.
+- `recommended`: present only when the request had `max_extra_minutes`. It looks at every
+  returned path (fastest, feasible options, help routes and backup routes), keeps those within
+  the allowed extra minutes and with at least as many separate spots as the fastest (the 200 m
+  rule), and chooses the shortest longest gap; ties go to the shorter backup gap, then fewer
+  minutes. If nothing beats the fastest route's longest gap, the fastest route is chosen. Fields:
+  `path` (`"fastest"`, the limit as a string such as `"1500"`, `"help-<i>"` or `"backup-<i>"`),
+  `minutes`, `extra_minutes`, `distance_m`, `extra_distance_m`, `longest_gap_m`,
+  `fastest_longest_gap_m`, `backup_gap_m`, `places` (count of mapped places), `spots` (count of
+  separate spots) and `changed` (`false` when the fastest route is kept).
+- **Older deployments do not have `near_spans`, `places`, `help_routes`, `help_partial`,
+  `backup_routes`, `backup_partial`, `recommended` or the backup route fields.**
   Clients must treat them as optional (the saved `src/data/story.json` is in the older format).
   Older deployments also do not have `/conditions`, `features`, `definitions` or definition `P`.
   With `definition: "P"`, `places[].kind` and `stops_along[].kind` may be `"parking"`.
@@ -245,7 +305,7 @@ Every error is JSON: `{"error": "<code>", "message": "<plain words>"}`.
 
 | HTTP | `error` | When |
 | --- | --- | --- |
-| 400 | `invalid_request` | Body is missing, not JSON, over 4 KB, missing/invalid `city`, `pickup`, `drop` or `definition`, or coordinates out of range. |
+| 400 | `invalid_request` | Body is missing, not JSON, over 4 KB, missing/invalid `city`, `pickup`, `drop` or `definition`, `max_extra_minutes` not a number from 0 to 15, or coordinates out of range. |
 | 404 | `unknown_city` | `city` is not `delhi` or `lucknow`. |
 | 404 | `not_found` | No route on that path. |
 | 405 | `method_not_allowed` | Wrong HTTP method for a known path. |

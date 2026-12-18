@@ -267,11 +267,15 @@ function CustomerPhoneMock({ plan }: { plan: RoutePlan }) {
               {formatClock(plan.arrivalMin)}
             </div>
             <p className="mt-3 text-[0.95rem] leading-snug text-frost">
-              Foggy morning.{' '}
-              <span className="text-sky">
-                {extra === 0 ? 'Same arrival as the fastest route' : `${extra} min later than the fastest route`}
-              </span>
-              , for a route with more places to stop.
+              {extra === 0 ? (
+                <span className="text-sky">The fastest route already meets this limit. No delay.</span>
+              ) : (
+                <>
+                  Foggy morning.{' '}
+                  <span className="text-sky">{extra} min later than the fastest route</span>, so your rider has help
+                  closer along the way.
+                </>
+              )}
             </p>
           </div>
 
@@ -456,7 +460,8 @@ export default function TwoScreens() {
           <div className="mono-label text-[10px] text-mist/75">Two screens</div>
           <h2 className="display mt-3 text-[clamp(2.3rem,5.2vw,4rem)] text-frost">One route. Two screens.</h2>
           <p className="mt-4 max-w-[52ch] text-[1.05rem] leading-relaxed text-mist">
-            When the route changes, the rider and the customer see it at the same moment.
+            The rider leaves with one clear plan. The customer sees the real arrival time from the first minute, so
+            nobody has to race the clock.
           </p>
         </div>
 
@@ -491,9 +496,8 @@ export default function TwoScreens() {
               </div>
             </div>
             <p className="mt-5 max-w-[34ch] text-center text-[0.84rem] leading-relaxed text-mist/80">
-              <span className="font-medium text-frost">For the rider</span> — Next mapped stop:{' '}
-              <span className="mono-num text-frost">{rider ? formatGap(rider.distanceToNextStopM) : '—'}</span>. The
-              route, the gap ahead and a place to pull over.
+              <span className="font-medium text-frost">For the rider:</span> the route, the next mapped stop and the
+              gap ahead, planned before leaving. In Hindi or English, read aloud.
             </p>
           </div>
 
@@ -505,7 +509,7 @@ export default function TwoScreens() {
             </div>
             <p className="mt-2 text-[0.95rem] leading-snug text-frost">
               Never more than <span className="mono-num whitespace-nowrap text-sky">{formatLimit(limit)}</span> without a
-              place to stop.
+              mapped place to stop.
             </p>
             <input
               type="range"
@@ -532,7 +536,7 @@ export default function TwoScreens() {
               </div>
             )}
             <p className="mt-4 text-[0.8rem] leading-relaxed text-mist/75">
-              Same slider. Same route. Everyone sees the same plan.
+              One limit. Dhundh plans the route and updates both screens.
             </p>
           </div>
 
@@ -550,9 +554,8 @@ export default function TwoScreens() {
               </div>
             </div>
             <p className="mt-5 max-w-[34ch] text-center text-[0.84rem] leading-relaxed text-mist/80">
-              <span className="font-medium text-frost">For the customer</span> — Arriving{' '}
-              <span className="mono-num text-frost">{plan ? formatClock(plan.arrivalMin) : '—'}</span>. Updated the
-              moment the route changes.
+              <span className="font-medium text-frost">For the customer:</span> an arrival time that already counts the
+              fog.
             </p>
           </div>
         </div>

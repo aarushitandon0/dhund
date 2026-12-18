@@ -1,4 +1,5 @@
 import type { ComparisonPath, PlanPlace } from '../../data/api';
+import { formatBackupLimit } from '../../data/api';
 import { formatGap, formatMinutes } from '../../data/dhundh';
 
 interface PathListProps {
@@ -9,6 +10,8 @@ interface PathListProps {
   partial: boolean;
   helpPartial: boolean;
   definitionLabel: string;
+  /** Preview: longest gap of the selected path when one place is closed. */
+  previewGapM?: number | null;
 }
 
 function kindLabel(kind: string, n: number): string {
@@ -42,6 +45,7 @@ export default function PathList({
   partial,
   helpPartial,
   definitionLabel,
+  previewGapM = null,
 }: PathListProps) {
   if (paths.length === 0) return null;
   const oldFormat = paths.some((p) => p.places === null);
@@ -108,6 +112,7 @@ export default function PathList({
           const selected = p.key === selectedKey;
           const old = p.places === null;
           const tags: string[] = [];
+          if (p.backupLimitM !== null) tags.push(`holds ${formatBackupLimit(p.backupLimitM)} if one place is closed`);
           if (!old && p.key === mostKey) tags.push('most places to stop');
           if (p.key === smallKey) tags.push('smallest gap');
           if (p.key === defaultKey) tags.push('default');
@@ -142,7 +147,7 @@ export default function PathList({
                       <span
                         key={t}
                         className={`mono-label rounded-full border px-2 py-0.5 text-[10px] ${
-                          t === 'most places to stop'
+                          t === 'most places to stop' || t.startsWith('holds ')
                             ? 'border-sky/40 text-sky'
                             : 'border-white/15 text-mist/80'
                         }`}
@@ -153,7 +158,15 @@ export default function PathList({
                   </span>
                 )}
               </div>
-              <div className="mono-num mt-1 text-[13px] text-gap">Longest gap {formatGap(p.longestGapM)}</div>
+              <div className="mono-num mt-1 text-[13px] text-gap">
+                Longest gap {formatGap(p.longestGapM)}
+                {selected && previewGapM !== null ? ` · ${formatGap(previewGapM)} if one place is closed` : ''}
+              </div>
+              {p.route.backupGapM !== null && (
+                <div className="mono-num mt-0.5 text-[13px] text-gap/85">
+                  If any one place is closed: {formatGap(p.route.backupGapM)}
+                </div>
+              )}
               <div className="mono-num mt-0.5 text-[13px] text-frost/90">{placeCountText(p)}</div>
               {!old && (
                 <>

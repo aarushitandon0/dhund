@@ -25,7 +25,7 @@ import math
 import time
 
 from .graph import haversine_m
-from .router import LIMITS, SearchTimeout, fastest, gap_limited, near_help
+from .router import LIMITS, SearchTimeout, backup_limited, fastest, gap_limited, near_help
 from .score import StopIndex, sample_polyline
 
 CORRIDOR_KM = 2.0  # the router doubles it to 4 km; the fastest route then drops it, options do not
@@ -40,6 +40,11 @@ PLACES_MERGE_M = 60.0  # OSM often maps one place twice (point + building)
 HELP_WEIGHTS = (0.5, 1.0, 2.0, 4.0)
 HELP_TIME_BUDGET_S = 3.0  # separate total budget for the near-help searches
 HELP_MAX_EXTRA_MIN = 8.0
+BACKUP_TIME_BUDGET_S = 6.0  # separate total budget for the backup-limited searches
+BACKUP_MAX_EXTRA_MIN = 8.0
+BACKUP_MIN_GAIN = 0.25  # a backup route must cut the backup gap by at least 25%
+BACKUP_MAX_ROUTES = 2
+SPOT_SEPARATION_M = 200.0  # places closer than this along the route count as one spot
 
 REASON_NONE_NEAR = "none_near_direct_route"  # no route within 4 km of the straight line
 REASON_TIME_BUDGET = "time_budget"  # the options' time budget ran out before this limit
@@ -403,6 +408,318 @@ def _route_places(path, graph, reset, cum, stops_index, stops_meta):
     ]
 
 
+def _stop_key(s):
+    """The id a place entry uses for a counting stop (same rule as _route_places)."""
+    return s.get("id") or f"{float(s['lat']):.5f},{float(s['lon']):.5f}"
+
+
+def _place_groups(counting):
+    """City-wide merged place groups: connected components of the merge rule.
+
+    Merge rule (same as places): same kind, within PLACES_MERGE_M, same name
+    ignoring case and spaces or at least one unnamed. Groups are computed over
+    the whole city, so they do not depend on the route.
+    Returns (stop_groups, group_keys): group index per counting stop, and a
+    deterministic key (smallest stop id) per group.
+    """
+    n = len(counting)
+    cell = 0.001  # about 110 m, larger than PLACES_MERGE_M
+    grid = {}
+    for i, s in enumerate(counting):
+        key = (
+            s["kind"],
+            int(math.floor(float(s["lat"]) / cell)),
+            int(math.floor(float(s["lon"]) / cell)),
+        )
+        grid.setdefault(key, []).append(i)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for i, s in enumerate(counting):
+        lat, lon = float(s["lat"]), float(s["lon"])
+        cy = int(math.floor(lat / cell))
+        cx = int(math.floor(lon / cell))
+        n1 = _norm_place_name(s.get("name"))
+        for gy in (cy - 1, cy, cy + 1):
+            for gx in (cx - 1, cx, cx + 1):
+                for j in grid.get((s["kind"], gy, gx), ()):
+                    if j <= i:
+                        continue
+                    t = counting[j]
+                    if haversine_m(lat, lon, float(t["lat"]), float(t["lon"])) > PLACES_MERGE_M:
+                        continue
+                    n2 = _norm_place_name(t.get("name"))
+                    if n1 == n2 or n1 == "" or n2 == "":
+                        union(i, j)
+
+    root_to_group = {}
+    stop_groups = []
+    group_keys = []
+    for i, s in enumerate(counting):
+        r = find(i)
+        if r not in root_to_group:
+            root_to_group[r] = len(group_keys)
+            group_keys.append(_stop_key(s))
+        else:
+            g = root_to_group[r]
+            key = _stop_key(s)
+            if key < group_keys[g]:
+                group_keys[g] = key
+        stop_groups.append(root_to_group[r])
+    return stop_groups, group_keys
+
+
+def _backup_data_for(meta, graph, reset, stops_meta, stops_index):
+    """City-wide place groups and the places near every reset node (cached on meta).
+
+    For each reset node, the groups of the counting stops within 100 m. If a
+    rounding edge case leaves a reset node with no place, it gets its nearest
+    counting stop.
+    """
+    sig = (id(graph), hash(bytes(reset)))
+    cache = meta.get("_backup_cache")
+    if isinstance(cache, dict) and cache.get("sig") == sig:
+        return cache["data"]
+    counting = [s for s in stops_meta if s.get("counts", True)]
+    if not counting or stops_index is None:
+        data = {"node_groups": {}, "stop_key_to_group": {}, "group_keys": []}
+    else:
+        stop_groups, group_keys = _place_groups(counting)
+        stop_key_to_group = {}
+        for i, s in enumerate(counting):
+            stop_key_to_group[_stop_key(s)] = stop_groups[i]
+        nodes = graph.nodes
+        node_groups = {}
+        for v, is_reset in enumerate(reset):
+            if not is_reset:
+                continue
+            lat, lon = nodes[v][0], nodes[v][1]
+            ids = stops_index.near_ids(lat, lon, STOPS_ALONG_M)
+            gs = sorted({stop_groups[sid] for sid in ids})
+            if not gs:
+                best_i = -1
+                best_d = math.inf
+                for i, s in enumerate(counting):
+                    d = haversine_m(lat, lon, float(s["lat"]), float(s["lon"]))
+                    if d < best_d:
+                        best_d = d
+                        best_i = i
+                if best_i >= 0:
+                    gs = [stop_groups[best_i]]
+            if gs:
+                node_groups[v] = tuple(gs)
+        data = {
+            "node_groups": node_groups,
+            "stop_key_to_group": stop_key_to_group,
+            "group_keys": group_keys,
+        }
+    meta["_backup_cache"] = {"sig": sig, "data": data}
+    return data
+
+
+def _merge_intervals(spans):
+    """Sorted, merged [from_m, to_m] intervals (touching or overlapping merge)."""
+    if not spans:
+        return []
+    ordered = sorted(spans)
+    out = [list(ordered[0])]
+    for f, t in ordered[1:]:
+        if f <= out[-1][1]:
+            if t > out[-1][1]:
+                out[-1][1] = t
+        else:
+            out.append([f, t])
+    return out
+
+
+def _gap_from_spans(spans, total):
+    """Longest gap when resets happen at the given (sorted, merged) spans.
+
+    The start counts as a reset (the pickup is a place to start from).
+    """
+    if not spans:
+        return total
+    best = max(0.0, spans[0][0])
+    prev_end = spans[0][1]
+    for f, t in spans[1:]:
+        gap = f - prev_end
+        if gap > best:
+            best = gap
+        if t > prev_end:
+            prev_end = t
+    tail = total - prev_end
+    if tail > best:
+        best = tail
+    return best
+
+
+def _place_spans_on_path(path, cum, node_groups):
+    """group -> list of [from_m, to_m] runs of consecutive path nodes near it."""
+    idx_by_group = {}
+    for i, v in enumerate(path):
+        gs = node_groups.get(v)
+        if not gs:
+            continue
+        for g in gs:
+            idx_by_group.setdefault(g, []).append(i)
+    spans = {}
+    for g, idxs in idx_by_group.items():
+        runs = []
+        start = prev = idxs[0]
+        for i in idxs[1:]:
+            if i == prev + 1:
+                prev = i
+                continue
+            runs.append([cum[start], cum[prev]])
+            start = prev = i
+        runs.append([cum[start], cum[prev]])
+        spans[g] = runs
+    return spans
+
+
+def _route_backup(path, cum, backup_data, places, longest_gap_raw):
+    """Backup gap of a path: worst longest gap when exactly one of its places is closed.
+
+    Returns {backup_gap_m, backup_worst_place_id, place_spans, _backup_gap_raw}.
+    """
+    node_groups = backup_data["node_groups"]
+    group_keys = backup_data["group_keys"]
+    total = cum[-1] if cum else 0.0
+    spans_by_group = _place_spans_on_path(path, cum, node_groups) if node_groups else {}
+    place_id_by_group = {}
+    for p in places:
+        g = backup_data["stop_key_to_group"].get(p["id"])
+        if g is not None and g not in place_id_by_group:
+            place_id_by_group[g] = p["id"]
+
+    if not spans_by_group:
+        return {
+            "backup_gap_m": int(round(longest_gap_raw)),
+            "backup_worst_place_id": None,
+            "place_spans": {},
+            "_backup_gap_raw": longest_gap_raw,
+        }
+
+    worst_gap = -1.0
+    worst_group = None
+    for g in sorted(spans_by_group, key=lambda x: (group_keys[x] if x < len(group_keys) else "", x)):
+        remaining = []
+        for gg, runs in spans_by_group.items():
+            if gg != g:
+                remaining.extend(runs)
+        gap = _gap_from_spans(_merge_intervals(remaining), total)
+        if gap > worst_gap + 1e-9:
+            worst_gap = gap
+            worst_group = g
+
+    place_spans = {}
+    for g, runs in spans_by_group.items():
+        pid = place_id_by_group.get(g, group_keys[g] if g < len(group_keys) else str(g))
+        place_spans[pid] = [[round(a, 1), round(b, 1)] for a, b in runs]
+    worst_pid = place_id_by_group.get(
+        worst_group, group_keys[worst_group] if worst_group < len(group_keys) else str(worst_group)
+    )
+    return {
+        "backup_gap_m": int(round(worst_gap)),
+        "backup_worst_place_id": worst_pid,
+        "place_spans": place_spans,
+        "_backup_gap_raw": worst_gap,
+    }
+
+
+def separate_spots(places):
+    """Separate spots along a route (the 200 m rule from 3d).
+
+    Walk the places in order of at_m; the first place starts spot 1, and a
+    place starts a new spot only when it is at least 200 m along the route
+    from the place that started the current spot. Same as countSeparateSpots
+    in src/data/api.ts.
+    """
+    if not places:
+        return 0
+    ordered = sorted(places, key=lambda p: p["at_m"])
+    spots = 1
+    spot_start = ordered[0]["at_m"]
+    for p in ordered[1:]:
+        if p["at_m"] - spot_start >= SPOT_SEPARATION_M:
+            spots += 1
+            spot_start = p["at_m"]
+    return spots
+
+
+def _check_max_extra_minutes(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise InvalidInputError("max_extra_minutes must be a number from 0 to 15")
+    if value < 0 or value > 15:
+        raise InvalidInputError("max_extra_minutes must be a number from 0 to 15")
+    return float(value)
+
+
+def recommend(result, max_extra_minutes):
+    """Apply the delivery-app rule to a finished plan result (see API.md)."""
+    limit = _check_max_extra_minutes(max_extra_minutes)
+    fastest = result["fastest"]
+    fast_min = fastest["minutes"]
+    fast_spots = separate_spots(fastest.get("places") or [])
+
+    entries = [{"path": "fastest", "route": fastest}]
+    for o in result.get("options", []):
+        if o.get("feasible"):
+            entries.append({"path": str(o["limit_m"]), "route": o})
+    for i, h in enumerate(result.get("help_routes", [])):
+        entries.append({"path": f"help-{i}", "route": h})
+    for i, b in enumerate(result.get("backup_routes", [])):
+        entries.append({"path": f"backup-{i}", "route": b})
+
+    eligible = []
+    for e in entries:
+        r = e["route"]
+        extra = round(r["minutes"] - fast_min, 1)
+        if extra > limit + 1e-9:
+            continue
+        if separate_spots(r.get("places") or []) < fast_spots:
+            continue
+        eligible.append(e)
+    best = min(
+        eligible,
+        key=lambda e: (
+            e["route"]["longest_gap_m"],
+            e["route"].get("backup_gap_m", e["route"]["longest_gap_m"]),
+            e["route"]["minutes"],
+        ),
+    )
+    if best["route"]["longest_gap_m"] < fastest["longest_gap_m"]:
+        chosen = best
+    else:
+        chosen = entries[0]
+    r = chosen["route"]
+    extra_minutes = round(r["minutes"] - fast_min, 1)
+    places = r.get("places") or []
+    return {
+        "path": chosen["path"],
+        "minutes": r["minutes"],
+        "extra_minutes": extra_minutes,
+        "distance_m": r["distance_m"],
+        "extra_distance_m": r["distance_m"] - fastest["distance_m"],
+        "longest_gap_m": r["longest_gap_m"],
+        "fastest_longest_gap_m": fastest["longest_gap_m"],
+        "backup_gap_m": r.get("backup_gap_m"),
+        "places": len(places),
+        "spots": separate_spots(places),
+        "changed": chosen["path"] != "fastest",
+    }
+
+
 def plan(
     graph,
     meta,
@@ -413,6 +730,8 @@ def plan(
     max_trip_m=DEFAULT_MAX_TRIP_M,
     time_budget_s=TIME_BUDGET_S,
     help_time_budget_s=HELP_TIME_BUDGET_S,
+    backup_time_budget_s=BACKUP_TIME_BUDGET_S,
+    max_extra_minutes=None,
 ):
     """Plan a trip. Returns a JSON-ready dict; raises a PlanError subclass on bad input.
 
@@ -427,6 +746,8 @@ def plan(
     runs out, help_partial is true and the routes that finished are kept.
     """
     limits = list(limits)
+    if max_extra_minutes is not None:
+        _check_max_extra_minutes(max_extra_minutes)
     pickup_pt = _parse_point(pickup, "pickup")
     drop_pt = _parse_point(drop, "drop")
 
@@ -446,6 +767,7 @@ def plan(
     reset = _reset_mask(graph, reset_set)
     stops_meta = meta.get("stops") or []
     stops_index = StopIndex(stops_meta) if stops_meta else None
+    backup_data = _backup_data_for(meta, graph, reset, stops_meta, stops_index)
 
     old_reset = graph.reset
     graph.reset = reset
@@ -460,6 +782,8 @@ def plan(
         def route_fields(path, time_s, length_m, gap, corridor):
             latlon = _node_polyline_latlon(path, graph)
             cum = _path_cum(path, graph)
+            places = _route_places(path, graph, reset, cum, stops_index, stops_meta)
+            backup = _route_backup(path, cum, backup_data, places, gap["longest_gap_m"])
             return {
                 "minutes": round(time_s / 60.0, 1),
                 "distance_m": int(round(length_m)),
@@ -468,7 +792,11 @@ def plan(
                 "gap_segment": _gap_segment(path, gap, graph),
                 "stops_along": _route_stops_along(latlon, stops_index, stops_meta, STOPS_ALONG_M),
                 "near_spans": _near_spans(path, graph, reset, cum),
-                "places": _route_places(path, graph, reset, cum, stops_index, stops_meta),
+                "places": places,
+                "backup_gap_m": backup["backup_gap_m"],
+                "backup_worst_place_id": backup["backup_worst_place_id"],
+                "place_spans": backup["place_spans"],
+                "_backup_gap_raw": backup["_backup_gap_raw"],
                 "_corridor": corridor,
                 "_latlon": latlon,
                 "_path": path,
@@ -486,6 +814,9 @@ def plan(
             "stops_along": fast_fields["stops_along"],
             "near_spans": fast_fields["near_spans"],
             "places": fast_fields["places"],
+            "backup_gap_m": fast_fields["backup_gap_m"],
+            "backup_worst_place_id": fast_fields["backup_worst_place_id"],
+            "place_spans": fast_fields["place_spans"],
         }
 
         options = []
@@ -548,6 +879,9 @@ def plan(
                     "stops_along": fields["stops_along"],
                     "near_spans": fields["near_spans"],
                     "places": fields["places"],
+                    "backup_gap_m": fields["backup_gap_m"],
+                    "backup_worst_place_id": fields["backup_worst_place_id"],
+                    "place_spans": fields["place_spans"],
                     "corridor_used_km": _corridor_out(fields["_corridor"]),
                 }
             )
@@ -618,9 +952,125 @@ def plan(
                     "stops_along": fields["stops_along"],
                     "near_spans": fields["near_spans"],
                     "places": fields["places"],
+                    "backup_gap_m": fields["backup_gap_m"],
+                    "backup_worst_place_id": fields["backup_worst_place_id"],
+                    "place_spans": fields["place_spans"],
                     "corridor_used_km": _corridor_out(fields["_corridor"]),
                 }
             )
+
+        # ---- backup-limited routes: survive any one place being closed ----
+        backup_routes = []
+        backup_candidates = []
+        candidate_by_key = {}
+        backup_partial = False
+        backup_deadline = time.monotonic() + backup_time_budget_s
+        last_backup = None  # [path tuple, fields, limit] of the last found backup optimum
+        backup_seen_paths = set(seen_paths)
+        for L in limits:
+            if last_backup is not None and last_backup[1]["_backup_gap_raw"] <= L + 1e-9:
+                # The previous optimum already holds this limit, and a stricter
+                # limit cannot have a quicker route, so it is the optimum here too.
+                last_backup[2] = L
+                cand = candidate_by_key.get(last_backup[0])
+                if cand is not None:
+                    cand["limit_m"] = L
+                continue
+            if time.monotonic() > backup_deadline:
+                backup_partial = True
+                break
+            try:
+                res = backup_limited(
+                    s,
+                    t,
+                    L,
+                    graph,
+                    node_places=backup_data["node_groups"],
+                    corridor_km=CORRIDOR_KM,
+                    deadline=backup_deadline,
+                    allow_no_corridor=False,
+                )
+            except SearchTimeout:
+                backup_partial = True
+                break
+            if res is None:
+                # A stricter limit cannot be feasible when this one is not.
+                break
+            key = tuple(res["path"])
+            if key in backup_seen_paths:
+                # Already returned as another route; it can still stand in for smaller limits.
+                gap = node_gap(res["path"], graph, reset)
+                fields = route_fields(
+                    res["path"], res["time_s"], res["length_m"], gap, res.get("corridor_used_km")
+                )
+                last_backup = [key, fields, L]
+                continue
+            backup_seen_paths.add(key)
+            gap = node_gap(res["path"], graph, reset)
+            fields = route_fields(
+                res["path"], res["time_s"], res["length_m"], gap, res.get("corridor_used_km")
+            )
+            last_backup = [key, fields, L]
+            if fields["minutes"] - fast_minutes > BACKUP_MAX_EXTRA_MIN + 1e-9:
+                continue
+            cand = {"fields": fields, "limit_m": L, "key": key}
+            backup_candidates.append(cand)
+            candidate_by_key[key] = cand
+
+        # Keep a backup route only if its backup gap is at least 25% shorter
+        # than every returned path as quick or quicker, at most 2, shortest first.
+        if backup_candidates:
+            base_paths = [
+                (fast_fields["minutes"], fast_fields["_backup_gap_raw"]),
+            ]
+            for opt_out in options:
+                if opt_out.get("feasible"):
+                    base_paths.append((opt_out["minutes"], opt_out["backup_gap_m"]))
+            for h in help_routes:
+                base_paths.append((h["minutes"], h["backup_gap_m"]))
+            valid = []
+            for cand in backup_candidates:
+                f = cand["fields"]
+                mine_min = f["minutes"]
+                mine_gap = f["_backup_gap_raw"]
+                ok = True
+                for m, gap_val in base_paths:
+                    if m <= mine_min + 1e-9 and mine_gap > gap_val * (1.0 - BACKUP_MIN_GAIN) + 1e-9:
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                for other in backup_candidates:
+                    if other is cand:
+                        continue
+                    om = other["fields"]["minutes"]
+                    og = other["fields"]["_backup_gap_raw"]
+                    if om <= mine_min + 1e-9 and mine_gap > og * (1.0 - BACKUP_MIN_GAIN) + 1e-9:
+                        ok = False
+                        break
+                if ok:
+                    valid.append(cand)
+            valid.sort(key=lambda c: (c["fields"]["_backup_gap_raw"], c["fields"]["minutes"]))
+            for cand in valid[:BACKUP_MAX_ROUTES]:
+                f = cand["fields"]
+                backup_routes.append(
+                    {
+                        "limit_m": cand["limit_m"],
+                        "minutes": f["minutes"],
+                        "extra_minutes": round(f["minutes"] - fast_minutes, 1),
+                        "distance_m": f["distance_m"],
+                        "longest_gap_m": f["longest_gap_m"],
+                        "geometry": f["geometry"],
+                        "gap_segment": f["gap_segment"],
+                        "stops_along": f["stops_along"],
+                        "near_spans": f["near_spans"],
+                        "places": f["places"],
+                        "backup_gap_m": f["backup_gap_m"],
+                        "backup_worst_place_id": f["backup_worst_place_id"],
+                        "place_spans": f["place_spans"],
+                        "corridor_used_km": _corridor_out(f["_corridor"]),
+                    }
+                )
 
         union_ids = set()
         for latlon in routes_for_stops:
@@ -641,7 +1091,7 @@ def plan(
     finally:
         graph.reset = old_reset
 
-    return {
+    result = {
         "city": meta.get("id"),
         "definition": meta.get("definition"),
         "definition_label": meta.get("definition_label"),
@@ -654,7 +1104,12 @@ def plan(
         "partial": timed_out,
         "help_routes": help_routes,
         "help_partial": help_partial,
+        "backup_routes": backup_routes,
+        "backup_partial": backup_partial,
     }
+    if max_extra_minutes is not None:
+        result["recommended"] = recommend(result, max_extra_minutes)
+    return result
 
 
 def _infeasible_option(L, reason):

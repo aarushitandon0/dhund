@@ -324,6 +324,17 @@ export async function getBlindSpots(pickup: Place, drop: Place): Promise<BlindSp
   };
 }
 
+/** The road farthest from a mapped place to stop across both cities, with its city name. */
+export function getBlindSpotWorst(): { distM: number; city: string } | null {
+  let best: { distM: number; city: string } | null = null;
+  for (const c of story.cities.cities) {
+    for (const r of c.blindspot_summary.longest_roads_no_stop_within_3km ?? []) {
+      if (!best || r.dist_m > best.distM) best = { distM: r.dist_m, city: c.name };
+    }
+  }
+  return best;
+}
+
 /** Longest distance (metres) from a no-stop road to the nearest mapped place to stop. */
 export function getBlindSpotMaxM(): number {
   const s = delhiCity?.blindspot_summary;
@@ -439,32 +450,31 @@ export function getRideIntro(): string {
 
 /** The five ride cards with every number built from the route plan. */
 export function getRideSteps(plan: RoutePlan): RideStep[] {
-  const fastestMin = formatMinutes(plan.fastest.durationMin);
-  const dhundhMin = formatMinutes(plan.dhundh.durationMin);
+  const fastestMin = Math.round(plan.fastest.durationMin);
   const fastestGap = formatGap(plan.fastest.longestGapM);
   const dhundhGap = formatGap(plan.dhundh.longestGapM);
   const extra = Math.max(1, Math.round(plan.extraMinutes));
-  const visEnd = VISIBILITY_END_M;
+  const extraText = extra === 1 ? '1 more minute' : `${extra} more minutes`;
   return [
     {
-      title: 'The fastest route',
-      body: `${fastestMin}. Quickest on the map. Look at the red stretch: ${fastestGap} with no mapped place to stop.`,
+      title: 'One order. One rider. A city in fog.',
+      body: `${plan.pickup.name} to ${plan.drop.name}, at 6 in the morning.`,
     },
     {
-      title: 'In fog, that is the problem',
-      body: `When you can see ${visEnd} metres, the right move is often to pull over. Here, there is nowhere to pull over.`,
+      title: `The fastest route: ${fastestMin} minutes.`,
+      body: 'This is the one most riders would be given.',
     },
     {
-      title: "Dhundh's route",
-      body: `${dhundhMin}. The longest gap is ${dhundhGap}. Fuel, a pharmacy or a hospital is never far.`,
+      title: 'What the fastest route leaves out.',
+      body: `${fastestGap} without one mapped hospital, fuel station or pharmacy where a rider could pull in.`,
     },
     {
-      title: 'What the extra minutes buy',
-      body: `+${extra} min, and the longest gap drops from ${fastestGap} to ${dhundhGap}. Drag to choose your own trade-off.`,
+      title: 'What Dhundh finds.',
+      body: `${extraText}, and the longest gap drops from ${fastestGap} to ${dhundhGap}.`,
     },
     {
-      title: 'The customer knows',
-      body: 'The arrival time moves with the route. The rider keeps going; the customer is not left guessing.',
+      title: 'The full picture, before the engine starts.',
+      body: 'Time, places to stop, visibility and air quality, side by side.',
     },
   ];
 }

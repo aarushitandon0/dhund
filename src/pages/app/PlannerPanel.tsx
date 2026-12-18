@@ -1,7 +1,9 @@
-import type { ApiError, AppPlan, CityInfo, GapSelection } from '../../data/api';
+import type { ApiError, AppPlan, CityInfo, GapSelection, PlanPlace } from '../../data/api';
 import {
   buildPaths,
   defaultSelection,
+  formatBackupLimit,
+  isBackupSelection,
   isHelpSelection,
   lastFeasibleIndex,
   pathForSelection,
@@ -51,6 +53,18 @@ interface PlannerPanelProps {
   display: DisplayStore;
   departureMin: number;
   awsRegion: string | null;
+  samLocal: boolean;
+  closedPlaceId: string | null;
+  onClosePlace: (id: string | null) => void;
+  previewGapM: number | null;
+}
+
+function kindName(kind: string): string {
+  if (kind === 'hospital') return 'hospital';
+  if (kind === 'fuel') return 'fuel station';
+  if (kind === 'pharmacy') return 'pharmacy';
+  if (kind === 'parking') return 'parking area';
+  return kind;
 }
 
 function GapSlider({
@@ -158,6 +172,88 @@ function GapSlider({
   );
 }
 
+function PlacesPreview({
+  places,
+  closedPlaceId,
+  onClosePlace,
+  worstPlaceId,
+  previewGapM,
+}: {
+  places: PlanPlace[];
+  closedPlaceId: string | null;
+  onClosePlace: (id: string | null) => void;
+  worstPlaceId: string | null;
+  previewGapM: number | null;
+}) {
+  const closed = closedPlaceId ? places.find((p) => p.id === closedPlaceId) : undefined;
+  const canCloseWorst = worstPlaceId !== null && places.some((p) => p.id === worstPlaceId);
+  return (
+    <section aria-label="Pretend a place is closed" className="rounded-xl border border-white/8 bg-white/[0.03] p-3.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[15px] font-medium text-frost">Places on this path</h3>
+        {canCloseWorst && (
+          <button
+            type="button"
+            onClick={() => onClosePlace(worstPlaceId)}
+            className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/50 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+            style={{ minHeight: 36 }}
+          >
+            Close the most important one
+          </button>
+        )}
+      </div>
+      {places.length === 0 ? (
+        <p className="text-[13px] leading-snug text-mist/75">No mapped places on this path.</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {places.map((p) => {
+            const isClosed = p.id === closedPlaceId;
+            return (
+              <li
+                key={p.id}
+                className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 ${
+                  isClosed ? 'border-white/10 bg-white/[0.02]' : 'border-white/8'
+                }`}
+              >
+                <span
+                  className={`min-w-0 text-[13px] leading-snug ${
+                    isClosed ? 'text-mist/60 line-through' : 'text-frost'
+                  }`}
+                >
+                  {p.name ?? 'Unnamed'}
+                  <span className="text-mist/70">
+                    {' '}
+                    · {kindName(p.kind)} · {Math.round(p.atM)} m
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={isClosed}
+                  onClick={() => onClosePlace(isClosed ? null : p.id)}
+                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[12px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky ${
+                    isClosed
+                      ? 'border-sky/50 text-sky'
+                      : 'border-white/15 text-mist hover:border-sky/50 hover:text-frost'
+                  }`}
+                  style={{ minHeight: 36 }}
+                >
+                  {isClosed ? 'Undo' : "Pretend it's closed"}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {closed && previewGapM !== null && (
+        <p role="status" className="mono-num mt-2 text-[12px] text-gap">
+          Pretending {closed.name ?? 'this place'} is closed: longest gap {formatGap(previewGapM)}
+        </p>
+      )}
+      <p className="mt-2 text-[12px] leading-relaxed text-mist/70">This checks one closed place at a time, not several.</p>
+    </section>
+  );
+}
+
 export default function PlannerPanel({
   city,
   pickup,
@@ -186,6 +282,10 @@ export default function PlannerPanel({
   display,
   departureMin,
   awsRegion,
+  samLocal,
+  closedPlaceId,
+  onClosePlace,
+  previewGapM,
 }: PlannerPanelProps) {
   const sel = plan ? selectRoute(plan, gapSel) : null;
   const paths = plan ? buildPaths(plan) : [];
@@ -194,7 +294,9 @@ export default function PlannerPanel({
   const helpLabel =
     selectedPath && isHelpSelection(gapSel)
       ? `Path ${selectedPath.letter} · chosen for more places to stop`
-      : null;
+      : selectedPath && isBackupSelection(gapSel)
+        ? `Path ${selectedPath.letter} · holds ${formatBackupLimit(selectedPath.backupLimitM ?? 0)} if one place is closed`
+        : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -274,9 +376,11 @@ export default function PlannerPanel({
       )}
       {!loading && plan && (
         <p className="mono-num text-[12px] text-mist/70">
-          {awsRegion
-            ? `Planned in ${(plan.computedMs / 1000).toFixed(2)} s on AWS Lambda (${awsRegion})`
-            : `Planned in ${(plan.computedMs / 1000).toFixed(2)} s`}
+          {samLocal
+            ? `Planned in ${(plan.computedMs / 1000).toFixed(2)} s · AWS Lambda, run locally with AWS SAM`
+            : awsRegion
+              ? `Planned in ${(plan.computedMs / 1000).toFixed(2)} s on AWS Lambda (${awsRegion})`
+              : `Planned in ${(plan.computedMs / 1000).toFixed(2)} s`}
         </p>
       )}
       {!plan && !loading && !error && (
@@ -343,10 +447,12 @@ export default function PlannerPanel({
               <div className="border-l border-white/10 pl-4">
                 <div className="mono-label text-[12px] text-mist/75">Longest gap · Dhundh</div>
                 <div className="mono-num mt-1.5 text-[2.5rem] font-medium leading-none text-gap">
-                  <DisplayText store={display} format={fmtDhundhGap} />
+                  {previewGapM !== null ? formatGap(previewGapM) : <DisplayText store={display} format={fmtDhundhGap} />}
                 </div>
                 <div className="mono-num mt-2 text-[12px] text-mist/70">
-                  {sel.route.distanceKm.toFixed(1)} km · {formatMinutes(sel.route.minutes)}
+                  {previewGapM !== null
+                    ? 'if one place is closed (preview)'
+                    : `${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`}
                 </div>
               </div>
               <div className="mt-4 border-t border-white/10 pt-3.5">
@@ -391,10 +497,25 @@ export default function PlannerPanel({
                   partial={plan.partial}
                   helpPartial={plan.helpPartial}
                   definitionLabel={plan.definitionLabel}
+                  previewGapM={previewGapM}
                 />
               </div>
             </div>
           </section>
+
+          {/* B4: pretend one place is closed (preview only, from place_spans) */}
+          {selectedPath &&
+            selectedPath.route.backupGapM !== null &&
+            selectedPath.route.placeSpans !== null &&
+            selectedPath.places !== null && (
+              <PlacesPreview
+                places={selectedPath.places}
+                closedPlaceId={closedPlaceId}
+                onClosePlace={onClosePlace}
+                worstPlaceId={selectedPath.route.backupWorstPlaceId}
+                previewGapM={previewGapM}
+              />
+            )}
         </>
       )}
     </div>

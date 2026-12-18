@@ -1,0 +1,6 @@
+{
+  "checked": "2026-12-18",
+  "window_days": 14,
+  "rule": "at least 10 low hours, at least 60% caught, at most 40% of low forecasts false alarms",
+  "cities": {}
+}

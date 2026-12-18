@@ -25,7 +25,9 @@ FILES = (
     "graph.json.gz",
     "reset_A.json",
     "reset_B.json",
+    "reset_P.json",
     "stops.geojson",
+    "stops_P.geojson",
     "meta.json",
     "node_road.json.gz",
 )

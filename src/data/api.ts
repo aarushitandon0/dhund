@@ -6,7 +6,7 @@
  */
 import type { LngLat, Stop } from './dhundh';
 
-const API_URL = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
+const API_URL = (import.meta.env?.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
 
 export function apiBaseUrl(): string {
   return API_URL;
@@ -47,6 +47,8 @@ export interface CityInfo {
   bbox: [number, number, number, number];
   center: { lat: number; lon: number };
   definition_label: string;
+  /** Definitions this city really has (e.g. ["A","B","P"]); missing on older APIs. */
+  definitions?: string[];
   limits_m: number[];
   presets: CityPreset[];
   default_trip: { pickup: string; drop: string };
@@ -279,6 +281,26 @@ interface WireHealth {
   ok: boolean;
   region: string;
   cities_loaded: string[];
+  /** Added later (e.g. "conditions"); missing on older deployments. */
+  features?: string[];
+}
+
+export interface WireConditions {
+  station: string | null;
+  station_name: string | null;
+  observed_at: string | null;
+  visibility_m: number | null;
+  at_least: boolean | null;
+  weather: string | null;
+}
+
+/** GET /conditions (measured airport visibility; null fields on upstream failure). */
+export function getConditions(city: string, timeoutMs = 4000): Promise<WireConditions> {
+  return fetchJson<WireConditions>(
+    `/conditions?city=${encodeURIComponent(city)}`,
+    { method: 'GET', headers: { accept: 'application/json' } },
+    timeoutMs,
+  );
 }
 
 let healthPromise: Promise<WireHealth> | null = null;
@@ -317,18 +339,23 @@ export interface LatLon {
 const PLAN_CACHE_LIMIT = 20;
 const planCache = new Map<string, WirePlan>();
 
-function planKey(city: string, pickup: LatLon, drop: LatLon): string {
-  return `${city}:${pickup.lat.toFixed(5)},${pickup.lon.toFixed(5)}:${drop.lat.toFixed(5)},${drop.lon.toFixed(5)}`;
+function planKey(city: string, pickup: LatLon, drop: LatLon, definition: string): string {
+  return `${city}:${definition}:${pickup.lat.toFixed(5)},${pickup.lon.toFixed(5)}:${drop.lat.toFixed(5)},${drop.lon.toFixed(5)}`;
 }
 
 /** Wire-format POST /plan. Coordinates are rounded to 5 decimals before leaving the browser. */
-export async function getPlan(city: string, pickup: LatLon, drop: LatLon): Promise<WirePlan> {
+export async function getPlan(
+  city: string,
+  pickup: LatLon,
+  drop: LatLon,
+  definition: 'A' | 'B' | 'P' = 'B',
+): Promise<WirePlan> {
   const p = { lat: roundCoord(pickup.lat, 5), lon: roundCoord(pickup.lon, 5) };
   const d = { lat: roundCoord(drop.lat, 5), lon: roundCoord(drop.lon, 5) };
   if (![p.lat, p.lon, d.lat, d.lon].every(Number.isFinite)) {
     throw new ApiError('invalid_request');
   }
-  const key = planKey(city, p, d);
+  const key = planKey(city, p, d, definition);
   const hit = planCache.get(key);
   if (hit) {
     planCache.delete(key);
@@ -338,7 +365,7 @@ export async function getPlan(city: string, pickup: LatLon, drop: LatLon): Promi
   const wire = await fetchJson<WirePlan>('/plan', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ city, pickup: p, drop: d, definition: 'B' }),
+    body: JSON.stringify({ city, pickup: p, drop: d, definition }),
   });
   planCache.set(key, wire);
   while (planCache.size > PLAN_CACHE_LIMIT) {
@@ -445,6 +472,30 @@ function adaptPlaces(list: WirePlace[] | null | undefined): PlanPlace[] | null {
   }));
 }
 
+/** Places within this many metres along the route count as one spot. */
+export const SPOT_SEPARATION_M = 200;
+
+/**
+ * Separate spots along a route: walk the places in order of `atM`; the first
+ * place starts spot 1, and a place starts a new spot only when it is at least
+ * 200 m along the route from the place that started the current spot.
+ * Returns null for old-format data (no `places` field).
+ */
+export function countSeparateSpots(places: readonly { atM: number }[] | null | undefined): number | null {
+  if (places === null || places === undefined) return null;
+  if (places.length === 0) return 0;
+  const sorted = [...places].sort((a, b) => a.atM - b.atM);
+  let spots = 1;
+  let spotStartM = sorted[0].atM;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].atM - spotStartM >= SPOT_SEPARATION_M) {
+      spots += 1;
+      spotStartM = sorted[i].atM;
+    }
+  }
+  return spots;
+}
+
 function adaptSpans(list: [number, number][] | null | undefined): [number, number][] {
   if (!Array.isArray(list)) return [];
   return list.map((s) => [s[0], s[1]] as [number, number]);
@@ -453,6 +504,7 @@ function adaptSpans(list: [number, number][] | null | undefined): [number, numbe
 function stopKind(kind: string): Stop['kind'] {
   if (kind === 'hospital') return 'hospital';
   if (kind === 'fuel') return 'fuel_24h';
+  if (kind === 'parking') return 'parking';
   return 'pharmacy_24h';
 }
 
@@ -651,6 +703,8 @@ export interface ComparisonPath {
   /** null on old-format data (no `places` field in the response). */
   places: PlanPlace[] | null;
   placeCount: number;
+  /** Separate spots along the route; null on old-format data. */
+  spotCount: number | null;
   isFastest: boolean;
   /** Feasible limits whose route has exactly this coordinate list, tightest first. */
   limits: number[];
@@ -718,6 +772,7 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
           : 'fastest';
     const places = e.route.places;
     const placeCount = places !== null ? places.length : e.route.stopsAlong.length;
+    const spotCount = places !== null ? countSeparateSpots(places) : null;
     return {
       key: e.key,
       letter,
@@ -727,6 +782,7 @@ export function buildPaths(plan: AppPlan): ComparisonPath[] {
       extraMinutes: Math.max(0, Math.round((e.route.minutes - plan.fastest.minutes) * 10) / 10),
       places,
       placeCount,
+      spotCount,
       isFastest: e.isFastest,
       limits,
       helpIndex: e.helpIndex,

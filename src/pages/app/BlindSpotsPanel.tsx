@@ -2,7 +2,7 @@ import type { CityInfo } from '../../data/api';
 import { formatSharePercent } from '../../data/api';
 import { BLIND_BANDS } from '../../lib/blindTiles';
 
-export default function BlindSpotsPanel({ city }: { city: CityInfo }) {
+export default function BlindSpotsPanel({ city, parkingOn = false }: { city: CityInfo; parkingOn?: boolean }) {
   const s = city.blindspot_summary;
   const within800 = s.share_within_m['800'] ?? 0;
   const within1500 = s.share_within_m['1500'] ?? 0;
@@ -15,6 +15,7 @@ export default function BlindSpotsPanel({ city }: { city: CityInfo }) {
           Roads are coloured by their distance to the nearest mapped place to stop: a hospital, fuel station or
           pharmacy mapped in OpenStreetMap. Coral stretches are far from any mapped place to stop.
         </p>
+        {parkingOn && <p className="mt-2 text-[13px] leading-snug text-mist/75">This map does not include parking areas.</p>}
       </section>
 
       <section aria-label="Headline numbers" className="holo relative rounded-xl p-4">

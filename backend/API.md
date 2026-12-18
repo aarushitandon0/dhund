@@ -13,6 +13,12 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 - **Definition B** (default): `mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)`.
   A hospital, fuel station or pharmacy mapped in OpenStreetMap counts as a place to stop.
 - **Definition A**: strict — a hospital, or a fuel station/pharmacy whose `opening_hours` is exactly `24/7`.
+- **Definition P** (optional, off by default in the app): B plus mapped parking areas
+  (`amenity=parking` or `motorcycle_parking`, with private/on-road ones filtered out in the data prep).
+  Its `definition_label` is `mapped place to stop (hospital, fuel station, pharmacy or parking area; hours and access not confirmed)`.
+  P is available for a city only when its optional `reset_P.json` and `stops_P.geojson` files exist; the
+  handler loads them only on first use. If they are missing, `GET /cities` does not list `"P"` for that
+  city, `POST /plan` with `definition: "P"` returns `400 invalid_request`, and A/B work as before.
 - Gap limits, in metres, tried from large to small: `[3000, 2500, 2000, 1500, 1200, 1000, 800]`.
 - **Trips longer than 8,000 m straight line are rejected** with `too_far`.
 - Every route's longest gap is measured with the router's node-based gap: the length of the
@@ -31,11 +37,14 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 ## `GET /health`
 
 ```json
-{ "ok": true, "region": "ap-southeast-2", "cities_loaded": ["delhi"], "computed_ms": 0, "cold_start": false }
+{ "ok": true, "region": "ap-southeast-2", "cities_loaded": ["delhi"], "features": ["conditions"], "computed_ms": 0, "cold_start": false }
 ```
 
 `cities_loaded` lists the cities whose graph is loaded in this Lambda execution environment
 (Delhi is loaded at module level; Lucknow loads lazily on its first request).
+`features` lists optional routes the deployment supports; `"conditions"` means `GET /conditions`
+exists. Clients must call `/conditions` only when it is listed, because older deployments do not
+have it (and do not have the `features` field at all).
 
 ## `GET /cities`
 
@@ -48,6 +57,7 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
       "bbox": [76.84, 28.4, 77.35, 28.88],
       "center": { "lat": 28.64, "lon": 77.095 },
       "definition_label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+      "definitions": ["A", "B", "P"],
       "limits_m": [3000, 2500, 2000, 1500, 1200, 1000, 800],
       "presets": [ { "name": "Karol Bagh", "lat": 28.6514, "lon": 77.1907 } ],
       "default_trip": { "pickup": "Karol Bagh", "drop": "Connaught Place" },
@@ -64,6 +74,9 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 - `presets` are 10 named places per city, each checked to snap to a mapped road within 300 m.
 - `default_trip` names two presets: `pickup` and `drop`.
 - `blindspot_summary` is copied from `backend/data/<city>/blindspot_summary.json`.
+- `definitions` lists the definitions the city really has: `["A", "B"]`, plus `"P"` when the
+  optional parking files (`reset_P.json`, `stops_P.geojson`) exist. Older deployments do not
+  have this field; treat a missing field as `["A", "B"]`.
 
 ## `POST /plan`
 
@@ -80,7 +93,9 @@ Request body (at most 4 KB):
 
 - `city`: `"delhi"` or `"lucknow"`.
 - `pickup` / `drop`: `{"lat": .., "lon": ..}` (a `[lat, lon]` pair is also accepted).
-- `definition`: optional, `"A"` or `"B"`, default `"B"`.
+- `definition`: optional, `"A"`, `"B"` or `"P"`, default `"B"`. `"P"` counts B's stops plus mapped
+  parking areas and is available only when the city's `definitions` lists `"P"`; otherwise the
+  request returns `400 invalid_request`.
 - Each point must be inside the city's bounding box and within 300 m of a mapped road.
 - Straight-line pickup-to-drop distance must be at most 8,000 m.
 
@@ -178,6 +193,8 @@ Fields:
   routes that finished are still returned. It is separate from `partial`.
 - **Older deployments do not have `near_spans`, `places`, `help_routes` or `help_partial`.**
   Clients must treat them as optional (the saved `src/data/story.json` is in the older format).
+  Older deployments also do not have `/conditions`, `features`, `definitions` or definition `P`.
+  With `definition: "P"`, `places[].kind` and `stops_along[].kind` may be `"parking"`.
 - `stops`: the union of counting stops within 150 m of any returned route.
 - `corridor_km_used`: the straight-line corridor around pickup-drop that the fastest route
   used: `2` (2 km), `4` (the router doubled it) or `null` (no corridor). Each feasible option
@@ -188,6 +205,39 @@ Fields:
 - `computed_ms`: time spent planning the request in milliseconds (not data loading).
 - `cold_start`: `true` on the first request for that city handled by this Lambda execution
   environment (includes loading the city data into `/tmp/<city>/`).
+
+## `GET /conditions?city=delhi|lucknow`
+
+Information only: measured visibility at the city's airport from the NOAA Aviation Weather Center
+METAR feed (`/api/data/metar`, no key). The station is fixed in code (`VIDP` for Delhi, `VILK` for
+Lucknow); user input never goes into the outgoing URL. The response is cached in memory for 10
+minutes per city, the upstream call has a 3 s timeout, and the request sends a custom `User-Agent`.
+On any upstream failure the route returns HTTP 200 with every field `null` (never a 500).
+
+```json
+{
+  "station": "VILK",
+  "station_name": "Lucknow airport",
+  "observed_at": "2026-12-18T12:30:00Z",
+  "visibility_m": 3000,
+  "at_least": false,
+  "weather": "haze"
+}
+```
+
+- `station`: ICAO code of the airport station.
+- `station_name`: plain name for display (`Delhi airport (Palam)` or `Lucknow airport`).
+- `observed_at`: observation time, ISO 8601 UTC.
+- `visibility_m`: visibility in metres read from the raw METAR text (the decoded JSON `visib`
+  value can be in statute miles and is not used). `9999` and `CAVOK` give `10000` with
+  `at_least: true`. `null` when the raw report is missing or not understood.
+- `at_least`: `true` when visibility is 10 km or more (`9999` / `CAVOK`).
+- `weather`: `fog`, `mist`, `haze` or `smoke` only when the current report has `FG`, `BR`, `HZ`
+  or `FU` (with prefixes such as `-`, `+`, `VC`); otherwise `null`. Fog is never guessed from the
+  visibility number.
+- A missing or unknown `city` returns `400 invalid_request`.
+- This cannot compare roads or paths: METAR is one point, and air quality (modelled by CAMS via
+  Open-Meteo in the browser) is pollution, not fog.
 
 ## Errors
 

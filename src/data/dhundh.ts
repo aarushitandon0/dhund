@@ -24,7 +24,7 @@ import { distanceToLine, haversine, lineLength, pointAtDistance } from '../lib/g
 import type { LngLat } from '../lib/geo';
 
 export type { LngLat };
-export type StopKind = 'hospital' | 'fuel_24h' | 'pharmacy_24h';
+export type StopKind = 'hospital' | 'fuel_24h' | 'pharmacy_24h' | 'parking';
 
 export interface Place {
   name: string;

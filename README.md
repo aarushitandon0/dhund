@@ -20,6 +20,7 @@ On a foggy winter morning visibility can drop to tens of metres. A rider may nee
 - **Rider and customer screens.** Both show the route and its arrival time; the arrival time updates as the limit changes.
 - **Simulated ride.** A ride playback with Top and Angled camera views, a live HUD with the next mapped stop ahead, and play/pause and speed controls. It is a simulation, not live navigation.
 - **Blind-spot map.** Every road is coloured by its distance to the nearest mapped place to stop, city-wide for Delhi and Lucknow.
+- **Separate spots, area conditions and optional parking.** Each path also shows how many separate spots it passes (places within 200 m of each other along the road count as one). Under the departure time the planner shows measured airport visibility and modelled air quality for the whole area. A switch that starts off can also count mapped parking areas.
 
 ## Real results
 
@@ -88,6 +89,9 @@ flowchart LR
 - **The greedy rest-point idea was tested and dropped.** On 300 simulated Delhi trips at a 1.5 km limit, the best single candidate stop fixed 4 of 300 trips (1.3%) (`backend/data/delhi_full/rest_point.log`).
 - **Trips are capped at 8 km** straight line.
 - **The AWS account is on the free plan and runs in Sydney** (`ap-southeast-2`), far from Delhi and Lucknow. The API is throttled (5 requests per second, burst 10).
+- **Area conditions are for the whole area, not for a road or a path.** The airport report is one point and the forecast grid cells are several kilometres wide, so they cannot compare routes.
+- **Air quality is modelled, not measured.** It comes from CAMS via Open-Meteo, which is free for non-commercial use only.
+- **Parking access is mostly not confirmed.** The optional parking areas are mapped in OpenStreetMap, and public access is not confirmed for most of them.
 
 ## Run it locally
 
@@ -129,6 +133,7 @@ All project code was written after the hackathon opened on 17 December 2026.
 - Code: MIT licence — see [`LICENSE`](LICENSE).
 - Third-party credits: see [`NOTICE.md`](NOTICE.md).
 - Map data: © OpenStreetMap contributors, Open Database License (ODbL) — see [`backend/data/LICENSE-DATA.md`](backend/data/LICENSE-DATA.md) and https://www.openstreetmap.org/copyright.
+- Visibility: airport report (METAR) via NOAA Aviation Weather Center. Air quality: CAMS via Open-Meteo (CC BY 4.0).
 
 ## Screenshots
 

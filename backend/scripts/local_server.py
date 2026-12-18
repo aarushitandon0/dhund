@@ -1,6 +1,6 @@
 """Local test server for the Dhundh API (standard library only, no AWS).
 
-Serves GET /health, GET /cities and POST /plan through the real handler in
+Serves GET /health, GET /cities, GET /conditions and POST /plan through the real handler in
 backend/lambda_src/app.py, using API Gateway HTTP API (payload format 2.0)
 shaped events. The handler normally downloads city data from S3; from this
 script only app._ensure_files is replaced so it reads backend/data/<city>_full/
@@ -26,6 +26,7 @@ import time
 import types
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(HERE)
@@ -84,7 +85,7 @@ lambda_app.REGION = LOCAL_REGION
 lambda_app.DATA_BUCKET = ""
 
 
-def make_event(method, path, body=None, headers=None):
+def make_event(method, path, body=None, headers=None, query=None, raw_query=""):
     """API Gateway HTTP API (payload format 2.0) event shape."""
     method = method.upper()
     lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
@@ -92,7 +93,8 @@ def make_event(method, path, body=None, headers=None):
         "version": "2.0",
         "routeKey": f"{method} {path}",
         "rawPath": path,
-        "rawQueryString": "",
+        "rawQueryString": raw_query,
+        "queryStringParameters": query or {},
         "headers": lower_headers,
         "requestContext": {
             "accountId": "local",
@@ -151,7 +153,9 @@ class Handler(BaseHTTPRequestHandler):
         body = raw.decode("utf-8") if raw else None
         headers = {k: v for k, v in self.headers.items()}
         path = self.path.split("?", 1)[0]
-        event = make_event(method, path, body=body, headers=headers)
+        raw_query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        query = {k: v[0] for k, v in parse_qs(raw_query).items() if v}
+        event = make_event(method, path, body=body, headers=headers, query=query, raw_query=raw_query)
         result = lambda_app.handler(event, None)
         status = int(result.get("statusCode", 500))
         out_headers = result.get("headers") or {}

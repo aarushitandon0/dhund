@@ -8,6 +8,7 @@ import {
   selectRoute,
 } from '../../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
+import ConditionsBlock from './ConditionsBlock';
 import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
 import PathList from './PathList';
 import PlaceField, { type FieldKey, type FieldValue } from './PlaceField';
@@ -38,6 +39,10 @@ interface PlannerPanelProps {
   onGapSel: (g: GapSelection) => void;
   fogOn: boolean;
   onFogOn: (on: boolean) => void;
+  parkingAvailable: boolean;
+  parkingOn: boolean;
+  onParkingOn: (on: boolean) => void;
+  conditionsFeature: boolean;
   plan: AppPlan | null;
   loading: boolean;
   slow: boolean;
@@ -169,6 +174,10 @@ export default function PlannerPanel({
   onGapSel,
   fogOn,
   onFogOn,
+  parkingAvailable,
+  parkingOn,
+  onParkingOn,
+  conditionsFeature,
   plan,
   loading,
   slow,
@@ -234,6 +243,9 @@ export default function PlannerPanel({
         </div>
       </section>
 
+      {/* area conditions: information only, loaded after the plan is on screen */}
+      {plan && <ConditionsBlock city={city} conditionsFeature={conditionsFeature} />}
+
       {/* plan status / error */}
       {error && (
         <div role="alert" className="rounded-xl border border-gap/45 bg-gap/10 p-3.5">
@@ -271,6 +283,26 @@ export default function PlannerPanel({
         <p className="text-[15px] leading-snug text-mist/75">
           {!pickup || !drop ? 'Pick a pickup and a drop to plan a trip.' : 'Loading Delhi and Lucknow…'}
         </p>
+      )}
+
+      {/* optional parking areas (definition P) */}
+      {parkingAvailable && (
+        <section className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-3">
+          <div>
+            <div className="text-[15px] font-medium text-frost">Also count mapped parking areas</div>
+            <div className="text-[13px] text-mist/75">Public access is not confirmed for most of them.</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={parkingOn}
+            aria-label="Also count mapped parking areas"
+            className="switch"
+            onClick={() => onParkingOn(!parkingOn)}
+          >
+            <span className="switch-thumb" />
+          </button>
+        </section>
       )}
 
       {/* foggy morning switch (visual only) */}

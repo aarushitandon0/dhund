@@ -15,20 +15,23 @@ function kindLabel(kind: string, n: number): string {
   if (kind === 'hospital') return n === 1 ? 'hospital' : 'hospitals';
   if (kind === 'fuel') return n === 1 ? 'fuel station' : 'fuel stations';
   if (kind === 'pharmacy') return n === 1 ? 'pharmacy' : 'pharmacies';
+  if (kind === 'parking') return n === 1 ? 'parking area' : 'parking areas';
   return n === 1 ? kind : `${kind}s`;
 }
 
 function breakdown(places: PlanPlace[]): string {
   const counts = new Map<string, number>();
   for (const p of places) counts.set(p.kind, (counts.get(p.kind) ?? 0) + 1);
-  const order = ['hospital', 'fuel', 'pharmacy'];
+  const order = ['hospital', 'fuel', 'pharmacy', 'parking'];
   const keys = [...order.filter((k) => counts.has(k)), ...[...counts.keys()].filter((k) => !order.includes(k)).sort()];
   return keys.map((k) => `${counts.get(k)} ${kindLabel(k, counts.get(k) as number)}`).join(' · ');
 }
 
 function placeCountText(p: ComparisonPath): string {
   if (p.places === null) return `~${p.placeCount} mapped places to stop`;
-  return `${p.placeCount} mapped places to stop`;
+  const places = `${p.placeCount} mapped ${p.placeCount === 1 ? 'place' : 'places'} to stop`;
+  const spots = p.spotCount ?? 0;
+  return `${places} · ${spots} separate ${spots === 1 ? 'spot' : 'spots'}`;
 }
 
 export default function PathList({
@@ -64,19 +67,34 @@ export default function PathList({
 
   let topLine: string | null = null;
   if (!oldFormat) {
+    const aSpots = a.spotCount ?? 0;
+    const aHasMostSpots = paths.every((p) => (p.spotCount ?? 0) <= aSpots);
     if (paths.length === 1) {
       topLine = 'At the limits Dhundh tried, it found no better trade than the fastest route.';
-    } else if (mostKey === a.key && smallKey === a.key) {
+    } else if (mostKey === a.key && smallKey === a.key && aHasMostSpots) {
       topLine = 'Here the fastest route also has the most mapped places to stop and the smallest longest gap.';
     } else {
-      const better = paths
-        .slice(1)
-        .filter((p) => p.placeCount > a.placeCount && p.longestGapM < a.longestGapM)
-        .sort((x, y) => x.extraMinutes - y.extraMinutes || x.longestGapM - y.longestGapM)[0];
+      const qualifies = (p: ComparisonPath) =>
+        p.placeCount > a.placeCount &&
+        (p.spotCount ?? 0) >= aSpots &&
+        p.longestGapM < a.longestGapM;
+      const defaultPath = defaultKey ? paths.find((p) => p.key === defaultKey) : undefined;
+      let better: ComparisonPath | undefined;
+      if (defaultPath && qualifies(defaultPath)) {
+        better = defaultPath;
+      } else {
+        const candidate = paths
+          .slice(1)
+          .filter(qualifies)
+          .sort((x, y) => x.extraMinutes - y.extraMinutes || x.longestGapM - y.longestGapM)[0];
+        if (candidate && candidate.extraMinutes <= 6) better = candidate;
+      }
       if (better) {
+        const extra = better.extraMinutes < 1 ? 'under 1 min more' : `+${formatMinutes(better.extraMinutes)}`;
         topLine =
-          `Path ${better.letter}: +${formatMinutes(better.extraMinutes)}, ` +
-          `${better.placeCount - a.placeCount} more places to stop, ` +
+          `Path ${better.letter}: ${extra}, ` +
+          `${better.placeCount} places to stop instead of ${a.placeCount} ` +
+          `(${better.spotCount} spots instead of ${a.spotCount}), ` +
           `longest gap ${formatGap(a.longestGapM)} → ${formatGap(better.longestGapM)}.`;
       }
     }
@@ -149,6 +167,11 @@ export default function PathList({
           );
         })}
       </div>
+      {!oldFormat && (
+        <p className="text-[12px] leading-relaxed text-mist/70">
+          Places within 200 m of each other along the road count as one spot.
+        </p>
+      )}
       <p className="text-[12px] leading-relaxed text-mist/70">
         The best routes Dhundh found at the limits it tried, within its search area.
         {partial || helpPartial ? ' The search was cut short, so there may be others.' : ''}

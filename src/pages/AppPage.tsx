@@ -203,6 +203,8 @@ export default function AppPage() {
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoMsg, setGeoMsg] = useState<string | null>(null);
   const [fogOn, setFogOn] = useState(true);
+  const [parkingOn, setParkingOn] = useState(false);
+  const [healthFeatures, setHealthFeatures] = useState<string[]>([]);
   const [tab, setTab] = useState<Tab>('planner');
   const [collapsed, setCollapsed] = useState(false);
   const [sheet, setSheet] = useState<SheetSnap>('half');
@@ -226,6 +228,8 @@ export default function AppPage() {
   const [rideLabel, setRideLabel] = useState('');
 
   const city = useMemo(() => cityList?.find((c) => c.id === cityId) ?? null, [cityList, cityId]);
+  const parkingAvailable = Boolean(city?.definitions?.includes('P'));
+  const definition: 'B' | 'P' = parkingOn && parkingAvailable ? 'P' : 'B';
 
   const mapRef = useRef<maplibregl.Map | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -296,10 +300,14 @@ export default function AppPage() {
     let alive = true;
     getHealth()
       .then((h) => {
-        if (alive) setAwsRegion(isAwsRegion(h.region) ? h.region : null);
+        if (!alive) return;
+        setAwsRegion(isAwsRegion(h.region) ? h.region : null);
+        setHealthFeatures(Array.isArray(h.features) ? h.features : []);
       })
       .catch(() => {
-        if (alive) setAwsRegion(null);
+        if (!alive) return;
+        setAwsRegion(null);
+        setHealthFeatures([]);
       });
     return () => {
       alive = false;
@@ -358,6 +366,7 @@ export default function AppPage() {
           cityId,
           { lat: pickup.coord[1], lon: pickup.coord[0] },
           { lat: drop.coord[1], lon: drop.coord[0] },
+          definition,
         );
         if (cancelled || seq !== reqSeq.current) return;
         const cName = cityListRef.current?.find((c) => c.id === cityId)?.name ?? '';
@@ -375,7 +384,15 @@ export default function AppPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [cityId, pickup, drop, retryTick]);
+  }, [cityId, pickup, drop, retryTick, definition]);
+
+  // turning parking on or off plans the same trip again and selects the default path
+  const onParkingOn = useCallback((on: boolean) => {
+    setParkingOn(on);
+    setPlan(null);
+    setGapSel('fastest');
+    setError(null);
+  }, []);
 
   // cold-start notice after 3 s
   useEffect(() => {
@@ -1232,6 +1249,10 @@ export default function AppPage() {
           onGapSel={setGapSel}
           fogOn={fogOn}
           onFogOn={setFogOn}
+          parkingAvailable={parkingAvailable}
+          parkingOn={parkingOn && parkingAvailable}
+          onParkingOn={onParkingOn}
+          conditionsFeature={healthFeatures.includes('conditions')}
           plan={plan}
           loading={loading}
           slow={slow}
@@ -1276,7 +1297,7 @@ export default function AppPage() {
           <p className="text-[15px] text-mist/75">Pick a pickup and a drop to see the customer view.</p>
         )
       ) : (
-        <BlindSpotsPanel city={city} />
+        <BlindSpotsPanel city={city} parkingOn={parkingOn && parkingAvailable} />
       )}
     </>
   );

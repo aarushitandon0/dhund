@@ -17,3 +17,8 @@ cache/
 *credentials*.csv
 *accessKeys*.csv
 rootkey.csv
+
+# personal working notes and internal documents
+prompts/
+docs/DEMO_CHECKLIST.md
+docs/screens/

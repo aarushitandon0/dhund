@@ -3,7 +3,7 @@
   One-command local demo for Dhundh (Windows PowerShell 5.1).
 
   Checks Docker, builds the local data and the SAM app, starts `sam local`
-  on port 3001 in its own window, waits for /health runtime "sam-local",
+  on port 3000 in its own window, waits for /health runtime "sam-local",
   warms up /plan for Delhi and Lucknow, starts Vite (strictPort) on 5173
   (or 4173 if 5173 is taken) and opens /app in the browser.
 
@@ -12,7 +12,7 @@
 #>
 [CmdletBinding()]
 param(
-  [int]$ApiPort = 3001,
+  [int]$ApiPort = 3000,
   [int[]]$VitePorts = @(5173, 4173),
   [string]$BuildDir = '.aws-sam/build'
 )
@@ -160,7 +160,7 @@ if ($LASTEXITCODE -ne 0) {
   Stop-WithError "Could not create the local reports table in DynamoDB Local."
 }
 
-# ---- 2. port 3001: start SAM, or reuse an existing Dhundh API --------------
+# ---- 2. port 3000: start SAM, or reuse an existing Dhundh API --------------
 $samProc = $null
 $reuseSam = $false
 if (Test-PortListening $ApiPort) {
@@ -196,7 +196,7 @@ if (-not $reuseSam) {
   }
 
   Write-Step 'Building the SAM app'
-  & sam build -t backend/template.local.yaml --build-dir $BuildDir
+  & sam build -t template.yaml --build-dir $BuildDir
   if ($LASTEXITCODE -ne 0) {
     Stop-WithError "sam build failed (exit code $LASTEXITCODE)."
   }

@@ -28,12 +28,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
 
 It checks Docker and the tools, starts DynamoDB Local (`amazon/dynamodb-local`, container
 `dhundh-dynamodb-local`, port 8000) and creates the `dhundh-reports` table, builds the local data
-and the SAM app, starts `sam local` on port 3001 in its own window, waits up to 3 minutes for
+and the SAM app, starts `sam local` on port 3000 in its own window, waits up to 3 minutes for
 `/health` to report runtime `sam-local`, warms up `/plan` for Delhi and Lucknow, sets
 `VITE_API_URL` only for the Vite process it starts, starts Vite with `strictPort` on 5173 (or
 4173 if 5173 is taken) and opens `/app` in the browser.
 
-- If port 3001 is already running Dhundh, the script reuses it; if another program has it, the
+- If port 3000 is already running Dhundh, the script reuses it; if another program has it, the
   script says which program and stops.
 - It never stops a process it did not start. Each server has its own window; press `Ctrl+C` in
   that window to stop it.
@@ -44,7 +44,7 @@ The manual steps below do the same thing by hand.
 
 Rider reports use Amazon DynamoDB. Locally the same code talks to DynamoDB Local, the official
 `amazon/dynamodb-local` Docker image, with obviously fake credentials in
-`backend/template.local.yaml` (`AWS_ACCESS_KEY_ID=local`, `AWS_SECRET_ACCESS_KEY=local`) and
+`template.yaml` (`AWS_ACCESS_KEY_ID=local`, `AWS_SECRET_ACCESS_KEY=local`) and
 `DHUNDH_DYNAMODB_ENDPOINT=http://host.docker.internal:8000`. The Lambda container reaches
 DynamoDB Local on the host through `host.docker.internal` (Docker Desktop on Windows).
 
@@ -65,23 +65,23 @@ zero reports.
 Check the report routes from a second PowerShell window:
 
 ```powershell
-Invoke-RestMethod "http://127.0.0.1:3001/reports?city=lucknow"
+Invoke-RestMethod "http://127.0.0.1:3000/reports?city=lucknow"
 $report = '{"city":"lucknow","place_id":"node/123","status":"closed"}'
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3001/reports -ContentType 'application/json' -Body $report
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/reports -ContentType 'application/json' -Body $report
 ```
 
 The pause rule is an optional field on the same `/plan` call:
 
 ```powershell
 $body = '{"city":"lucknow","pickup":{"lat":26.8467,"lon":80.9462},"drop":{"lat":26.876,"lon":80.927},"definition":"B","pause_below_m":200}'
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3001/plan -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/plan -ContentType 'application/json' -Body $body
 ```
 
 ## 1. Fill the local build folder and build
 
 ```powershell
 python backend/scripts/build_local.py
-sam build -t backend/template.local.yaml
+sam build
 ```
 
 `build_local.py` copies the handler (`dhundh/` and `lambda_src/app.py`) and the city files
@@ -92,7 +92,7 @@ inside it. `sam build` writes `.aws-sam/build/`.
 ## 2. Start the API on `sam local`
 
 ```powershell
-sam local start-api -t .aws-sam/build/template.yaml --warm-containers EAGER --port 3001
+sam local start-api -t .aws-sam/build/template.yaml --warm-containers EAGER --port 3000
 ```
 
 The local template sets `DHUNDH_LOCAL_DATA_DIR=/var/task/data`, so the handler reads the city
@@ -105,11 +105,11 @@ planner shows `Planned in X s · AWS Lambda, run locally with AWS SAM`.
 Check it from a second PowerShell window:
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:3001/health
-Invoke-RestMethod http://127.0.0.1:3001/cities
-Invoke-RestMethod http://127.0.0.1:3001/conditions?city=delhi
+Invoke-RestMethod http://127.0.0.1:3000/health
+Invoke-RestMethod http://127.0.0.1:3000/cities
+Invoke-RestMethod http://127.0.0.1:3000/conditions?city=delhi
 $body = '{"city":"lucknow","pickup":{"lat":26.8467,"lon":80.9462},"drop":{"lat":26.876,"lon":80.927},"definition":"B"}'
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3001/plan -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/plan -ContentType 'application/json' -Body $body
 ```
 
 ## 3. Start the frontend against it
@@ -118,7 +118,7 @@ In another PowerShell window from the repository root:
 
 ```powershell
 npm install
-$env:VITE_API_URL = 'http://127.0.0.1:3001'
+$env:VITE_API_URL = 'http://127.0.0.1:3000'
 npm run dev
 ```
 

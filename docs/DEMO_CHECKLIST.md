@@ -18,15 +18,15 @@ If script execution is blocked:
 powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
 ```
 
-The script builds the local data and the SAM app, starts `sam local` on port 3001 (or reuses a
+The script builds the local data and the SAM app, starts `sam local` on port 3000 (or reuses a
 Dhundh API already there **only if its build id matches the current code**), starts Vite on 5173
 (or 4173 if 5173 is taken), and opens `/app`. The build id is the hash in `/health`
 (`build_id`, currently `11f461413c7e` for this source tree). If the API on the port was started
 from older code, the script stops and names the process: close that window and run the script
 again. It never stops another process itself.
 
-If port 3001 is already running the current build, the script prints
-`Port 3001 already has Dhundh running (sam-local, build 11f461413c7e); reusing it` and continues.
+If port 3000 is already running the current build, the script prints
+`Port 3000 already has Dhundh running (sam-local, build 11f461413c7e); reusing it` and continues.
 
 ## Click order and the numbers to expect
 
@@ -114,8 +114,8 @@ python backend/scripts/delete_local_reports.py
 It prints the number deleted. Check with:
 
 ```powershell
-Invoke-RestMethod "http://127.0.0.1:3001/reports?city=lucknow"
-Invoke-RestMethod "http://127.0.0.1:3001/reports?city=delhi"
+Invoke-RestMethod "http://127.0.0.1:3000/reports?city=lucknow"
+Invoke-RestMethod "http://127.0.0.1:3000/reports?city=delhi"
 ```
 
 Both should return `"reports": []`. (Removing the `dhundh-dynamodb-local` container also clears
@@ -138,11 +138,11 @@ left of its dot near the right edge so it is not cut off (including at 390 px).
 ## If something fails
 
 - **Docker is not running** — start Docker Desktop, wait for "Running", run the script again.
-- **Port 3001 has an older Dhundh API** — the script stops with
-  `Port 3001 is running an older Dhundh API (...; current code is ...) in <process> (PID ...).
+- **Port 3000 has an older Dhundh API** — the script stops with
+  `Port 3000 is running an older Dhundh API (...; current code is ...) in <process> (PID ...).
   Close that window or stop that process, then run this script again.` Close that window (or
   stop that process) yourself and run the script again; it never stops it for you.
-- **Port 3001 is used by something that is not Dhundh** — the script names the process and asks
+- **Port 3000 is used by something that is not Dhundh** — the script names the process and asks
   you to free the port.
 - **Ports 5173 and 4173 are both in use** — the script prints the owners; close one and rerun.
 - **`sam local` window shows an error or `/health` never answers** — check that Docker Desktop

@@ -2,8 +2,9 @@
 
 Base URL: `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
 HTTP API (payload format 2.0). Responses are JSON with `Content-Type: application/json`.
-CORS headers are added by API Gateway (origins `http://localhost:5173`, `http://127.0.0.1:5173`
-and the `ExtraOrigin` stack parameter, default `http://localhost:4173`; methods `GET, POST, OPTIONS`;
+CORS headers are added by API Gateway (origins `http://localhost:5173`, `http://127.0.0.1:5173`,
+`https://main.d31dwdzob9jme5.amplifyapp.com` and the `ExtraOrigin` stack parameter, default
+`http://localhost:4173`; methods `GET, POST, OPTIONS`;
 header `content-type`; preflight cache 600 s). `OPTIONS` on any path returns `204` with an empty
 body; the `access-control-*` headers on it and on every response come from API Gateway.
 The default stage is throttled to 5 requests per second, burst 10. No API key is needed.
@@ -37,7 +38,7 @@ The default stage is throttled to 5 requests per second, burst 10. No API key is
 ## `GET /health`
 
 ```json
-{ "ok": true, "region": "ap-southeast-2", "build_id": "11f461413c7e", "cities_loaded": ["delhi"], "features": ["conditions"], "computed_ms": 0, "cold_start": false }
+{ "ok": true, "region": "ap-southeast-2", "build_id": "11f461413c7e", "cities_loaded": ["delhi"], "features": ["conditions", "reports"], "computed_ms": 0, "cold_start": false, "runtime": "aws-lambda" }
 ```
 
 `build_id` is a short hash (12 hex characters) of the backend Python files the handler is
@@ -52,9 +53,9 @@ exists, and `"reports"` means reports storage is configured and working (`GET /r
 `POST /reports`, and reports left out of `/plan`). Clients must call `/conditions` or `/reports`
 only when listed, because older deployments do not have them (and do not have the `features`
 field at all). `"reports"` is omitted when the table is not configured or cannot be reached.
-When the handler runs under `sam local` (`AWS_SAM_LOCAL=true`), the response also has
-`"runtime": "sam-local"`. The field is absent otherwise. The `region` value under `sam local` can
-look like a real region, so clients must check `runtime` first.
+`runtime` is `"aws-lambda"` in the deployed Lambda and `"sam-local"` when the handler runs under
+`sam local` (`AWS_SAM_LOCAL=true`). The `region` value under `sam local` can look like a real
+region, so clients must check `runtime` first. Older deployments do not have this field.
 
 ## `GET /cities`
 

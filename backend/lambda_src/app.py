@@ -684,6 +684,8 @@ def handler(event, context):
             }
             if os.environ.get("AWS_SAM_LOCAL", "").strip().lower() == "true":
                 health["runtime"] = "sam-local"
+            else:
+                health["runtime"] = "aws-lambda"
             return _json(200, health)
         if raw_path == "/conditions" and method == "GET":
             return _handle_conditions(event)

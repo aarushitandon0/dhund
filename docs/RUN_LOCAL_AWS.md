@@ -1,8 +1,9 @@
 # Run Dhundh locally with AWS SAM
 
-The API runs on AWS Lambda, API Gateway and S3 in the deployed design. While the AWS account is
-under review, the same handler runs on `sam local` (AWS SAM CLI, an AWS open-source tool) with no
-AWS account, no `aws` command, no deploy and no S3 call.
+The live API runs on AWS Lambda, API Gateway, S3 and DynamoDB in `ap-southeast-2` (see the
+[README](../README.md#built-on-aws)). For local development and as a backup, the same handler runs
+on `sam local` (AWS SAM CLI, an AWS open-source tool) with no AWS account, no `aws` command, no
+deploy and no S3 call.
 
 Prerequisites on Windows:
 

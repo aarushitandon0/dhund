@@ -5,7 +5,7 @@ Resources are created only through `backend/template.yaml`:
 
 - S3 bucket `dhundh-data-<account-id>-ap-southeast-2` (city data; all public access blocked, versioning off)
 - Lambda function `dhundh-api` (python3.12, arm64, 2048 MB, 29 s timeout, env `DATA_BUCKET`, read-only on the bucket)
-- HTTP API `DhundhApi` with CORS (origins `http://localhost:5173`, `http://127.0.0.1:5173` and the `ExtraOrigin` parameter, default `http://localhost:4173`; methods GET, POST, OPTIONS; header `content-type`; max age 600)
+- HTTP API `DhundhApi` with CORS (origins `http://localhost:5173`, `http://127.0.0.1:5173`, the Amplify site `https://main.d31dwdzob9jme5.amplifyapp.com` and the `ExtraOrigin` parameter, default `http://localhost:4173`; methods GET, POST, OPTIONS; header `content-type`; max age 600)
 - Log group `/aws/lambda/dhundh-api` with 14-day retention
 
 ## Prerequisites
@@ -44,17 +44,31 @@ aws cloudformation describe-stacks --stack-name dhundh --region ap-southeast-2 \
   --query 'Stacks[0].Outputs[*].[OutputKey,OutputValue]' --output table
 ```
 
-## Add the Amplify origin later
+## The website origin in CORS
+
+The deployed API allows the Amplify site origin
+`https://main.d31dwdzob9jme5.amplifyapp.com` directly in `backend/template.yaml`, next to
+`http://localhost:5173`, `http://127.0.0.1:5173` and the `ExtraOrigin` parameter (default
+`http://localhost:4173`, the Vite preview port). If the Amplify app or branch ever changes,
+update that origin in the template and redeploy:
 
 ```bash
 sam deploy --template-file backend/template.yaml --stack-name dhundh --region ap-southeast-2 \
-  --resolve-s3 --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
-  --parameter-overrides ExtraOrigin=https://<domain>
+  --resolve-s3 --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset
 ```
 
-`ExtraOrigin` defaults to `http://localhost:4173` (the Vite preview port) and is always the
-third allowed CORS origin, next to `http://localhost:5173` and `http://127.0.0.1:5173`.
-Setting it to the Amplify domain replaces the preview origin with that domain.
+## Deploy the website
+
+The website is on AWS Amplify Hosting (app `dhundh`, branch `main`). After building with the
+cloud API address (`VITE_API_URL=https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com npm run build`):
+
+```bash
+.venv/Scripts/python scripts/deploy_amplify.py
+```
+
+It zips the contents of `dist/`, reuses the app and branch, applies the SPA rewrite rule, uploads
+the zip, waits for the job and prints the site address. `scripts/warm_lambda.py` calls `/health`
+and both hero trips and prints the timings.
 
 The template must keep `CorsConfiguration` free of `Fn::If`/conditions: SAM does not translate
 an intrinsic function inside `AllowOrigins` into the HTTP API's CORS configuration and silently

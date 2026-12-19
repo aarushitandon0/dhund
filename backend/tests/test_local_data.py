@@ -69,7 +69,7 @@ def test_local_data_dir_reads_files_and_never_calls_s3(monkeypatch):
     assert health["statusCode"] == 200
     body = json.loads(health["body"])
     assert body["ok"] is True
-    assert "runtime" not in body  # not sam local
+    assert body["runtime"] == "aws-lambda"  # not sam local
 
     cities = lambda_app.handler(_event("GET", "/cities"), None)
     assert cities["statusCode"] == 200

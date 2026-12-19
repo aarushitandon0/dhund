@@ -7,7 +7,7 @@
 When a rider can't see the road, the question isn't "what's the fastest way?"<br>
 It's "**if I have to stop, where?**"
 
-[▶ Watch the demo](VIDEO_URL_PLACEHOLDER) · [Why it matters](#why-this-matters) · [Results](#results) · [See the app](#see-the-app) · [How it works](#how-it-works) · [AWS](#built-on-aws) · [Run it](#run-it)
+[**Try it live**](https://main.d31dwdzob9jme5.amplifyapp.com) · [▶ Watch the demo](VIDEO_URL_PLACEHOLDER) · [Why it matters](#why-this-matters) · [Results](#results) · [See the app](#see-the-app) · [How it works](#how-it-works) · [AWS](#built-on-aws) · [Run it](#run-it)
 
 ![Dhundh landing page](docs/screens/3g/01-landing-1920.png)
 
@@ -16,6 +16,8 @@ It's "**if I have to stop, where?**"
 Dhundh (Hindi for *fog*) plans a delivery route **before** the ride, so the rider leaves knowing where they can pull in. It finds the quickest route that never goes further than a set distance without passing a mapped hospital, fuel station or pharmacy.
 
 It has its own routing engine, covers **all of Delhi and Lucknow**, and is built on AWS Lambda.
+
+**Live now:** the website is at [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com) and the API is at `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
 
 ![Dhundh planner. The fastest route has a 2.8 km stretch with no mapped place to stop, in red. Dhundh's route is in blue.](docs/screens/3g/02-planner-lucknow-1920.png)
 
@@ -245,6 +247,7 @@ The underlying problem is known in research as a shortest path with a weight lim
 ```mermaid
 flowchart LR
   user["Rider or delivery app"] --> web["React and MapLibre site"]
+  amp["AWS Amplify Hosting: website"] --> web
   web -->|"plan, conditions, reports"| gw["Amazon API Gateway"]
   gw --> fn["AWS Lambda: routing engine"]
   fn -->|"city road graphs"| s3["Amazon S3"]
@@ -253,17 +256,18 @@ flowchart LR
   web -->|"air quality"| cams["CAMS via Open-Meteo"]
 ```
 
-| Service | What it does here | In the demo |
+| Service | What it does here | Running today |
 |---|---|---|
-| **AWS Lambda** | Runs the whole routing engine: Python 3.12, 2,048 MB | Local container through AWS SAM |
-| **Amazon API Gateway** | The HTTP API the site calls | Local, through AWS SAM |
-| **Amazon DynamoDB** | Keeps rider reports, which expire after three hours | DynamoDB Local |
-| **Amazon S3** | Holds the prepared road graphs and places | Local files |
-| **AWS SAM** | Defines, builds and runs the backend | In use |
+| **AWS Lambda** | Runs the whole routing engine: Python 3.12, arm64, 2,048 MB | Deployed in `ap-southeast-2` (`dhundh-api`); also runs locally through AWS SAM |
+| **Amazon API Gateway** | The HTTP API the site calls | Deployed HTTP API (throttled to 5 requests/s, burst 10); also local through AWS SAM |
+| **Amazon DynamoDB** | Keeps rider reports, which expire after three hours | Deployed table with on-demand billing and TTL on `expiry`; DynamoDB Local locally |
+| **Amazon S3** | Holds the prepared road graphs and places | Deployed bucket `dhundh-data-356794253850-ap-southeast-2`; local files locally |
+| **AWS Amplify Hosting** | Hosts the website as a manual zip deploy | Live at [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com) |
+| **AWS SAM** | Defines, builds and runs the backend | Used for the cloud stack and for the local backup |
 
 **Why Lambda fits.** Fog comes for a few hours on a few mornings. A delivery app needs many plans at 6 AM and few at noon, so nothing should sit idle and cost money in between.
 
-**Where it runs today.** The same Lambda handler runs locally on AWS SAM while our AWS account is under review. The cloud template is ready in [`backend/template.yaml`](backend/template.yaml).
+**Where it runs today.** The API (Lambda, HTTP API, S3 data bucket and DynamoDB reports table) is deployed in `ap-southeast-2` from [`backend/template.yaml`](backend/template.yaml), and the website is hosted on AWS Amplify Hosting. The same handler still runs locally on AWS SAM for development and as a backup (see [Run it](#run-it)).
 
 ![The Dhundh Lambda function answering requests through AWS SAM](docs/screens/3e/sam-terminal.png)
 

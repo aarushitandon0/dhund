@@ -62,7 +62,13 @@ export const LAYERS = {
   dhundhGap: ['dhundh-gap-glow', 'dhundh-gap-line'],
   stops: ['stops-glow', 'stops-dot', 'stops-ring'],
   otherPaths: ['other-paths-line'],
-  selectedPlaces: ['selected-places-glow', 'selected-places-ring', 'selected-places-symbol'],
+  selectedPlaces: [
+    'selected-places-cluster-glow',
+    'selected-places-cluster',
+    'selected-places-glow',
+    'selected-places-ring',
+    'selected-places-symbol',
+  ],
 } as const;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -141,7 +147,16 @@ export function addDhundhLayers(
   addSource(IDS.dhundh, lineFC(data.dhundh));
   addSource(IDS.dhundhGap, lineFC(data.dhundhGap));
   addSource(IDS.stops, stopsFC(data.stops));
-  addSource(IDS.selectedPlaces, stopsFC([]));
+  if (!map.getSource(IDS.selectedPlaces)) {
+    // Clustered so place markers that sit close together group when zoomed out.
+    map.addSource(IDS.selectedPlaces, {
+      type: 'geojson',
+      data: emptyFC() as never,
+      cluster: true,
+      clusterRadius: 42,
+      clusterMaxZoom: 15,
+    } as maplibregl.GeoJSONSourceSpecification);
+  }
 
   // blind-spot roads: sky near a stop -> gap far from one
   if (!map.getLayer('blind-roads-glow')) {
@@ -195,9 +210,10 @@ export function addDhundhLayers(
   });
   addLineLayers(map, IDS.fastestGap, 'fastest-gap-line', 'fastest-gap-glow', COLORS.gap, [3.6, 6, 8], { glowOpacity: 0.45, lineOpacity: 1 });
 
-  // selected Dhundh route: thick glowing --sky line, its longest gap in --gap when shown
+  // selected Dhundh route: thick glowing --sky line; its longest gap is drawn
+  // in Dhundh's own blue (--ice) so red always means the fastest route's gap
   addLineLayers(map, IDS.dhundh, 'dhundh-line', 'dhundh-glow', COLORS.sky, [3.4, 5.6, 7.4], { glowOpacity: 0.4, lineOpacity: 1 });
-  addLineLayers(map, IDS.dhundhGap, 'dhundh-gap-line', 'dhundh-gap-glow', COLORS.gap, [4, 6.4, 8.4], { glowOpacity: 0.5, lineOpacity: 1 });
+  addLineLayers(map, IDS.dhundhGap, 'dhundh-gap-line', 'dhundh-gap-glow', COLORS.ice, [4, 6.4, 8.4], { glowOpacity: 0.5, lineOpacity: 1 });
 
   // mapped stops: bigger ember dots when hours are confirmed, hollow ring when not
   if (!map.getLayer('stops-glow')) {
@@ -245,6 +261,35 @@ export function addDhundhLayers(
     } as maplibregl.LayerSpecification);
   }
 
+  // clusters of nearby places when zoomed out (a count badge)
+  if (!map.getLayer('selected-places-cluster-glow')) {
+    map.addLayer({
+      id: 'selected-places-cluster-glow',
+      type: 'circle',
+      source: IDS.selectedPlaces,
+      filter: ['has', 'point_count'],
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': ['step', ['get', 'point_count'], 20, 5, 25, 12, 31],
+        'circle-blur': 1.1,
+        'circle-opacity': 0.35,
+      },
+    } as maplibregl.LayerSpecification);
+  }
+  if (!map.getLayer('selected-places-cluster')) {
+    map.addLayer({
+      id: 'selected-places-cluster',
+      type: 'circle',
+      source: IDS.selectedPlaces,
+      filter: ['has', 'point_count'],
+      paint: {
+        'circle-color': COLORS.ember,
+        'circle-radius': ['step', ['get', 'point_count'], 13, 5, 16, 12, 20],
+        'circle-stroke-color': COLORS.night,
+        'circle-stroke-width': 2.4,
+      },
+    } as maplibregl.LayerSpecification);
+  }
   // the selected path's mapped places, highlighted on top of the stops layer
   // (a place "pretend closed" preview is drawn grey)
   if (!map.getLayer('selected-places-glow')) {
@@ -252,6 +297,7 @@ export function addDhundhLayers(
       id: 'selected-places-glow',
       type: 'circle',
       source: IDS.selectedPlaces,
+      filter: ['!', ['has', 'point_count']],
       paint: {
         'circle-color': ['case', ['==', ['get', 'closed'], true], COLORS.slate, COLORS.ember],
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 9, 14, 16, 17, 22],
@@ -266,7 +312,7 @@ export function addDhundhLayers(
       id: 'selected-places-ring',
       type: 'circle',
       source: IDS.selectedPlaces,
-      filter: ['==', ['get', 'highlighted'], true],
+      filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'highlighted'], true]],
       paint: {
         'circle-color': 'rgba(0,0,0,0)',
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 13, 14, 19, 17, 25],
@@ -283,6 +329,7 @@ export function addDhundhLayers(
       id: 'selected-places-symbol',
       type: 'symbol',
       source: IDS.selectedPlaces,
+      filter: ['!', ['has', 'point_count']],
       layout: {
         'icon-image': ['get', 'icon'],
         'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.62, 14, 0.86, 17, 1.02],
@@ -395,7 +442,7 @@ export function addRideLayers(
       },
     } as maplibregl.LayerSpecification);
   }
-  // its longest gap in --gap, solid 5 px
+  // its longest gap in Dhundh's own blue, solid 5 px
   if (!map.getLayer(RIDE_LAYERS.dhundhGap)) {
     map.addLayer({
       id: RIDE_LAYERS.dhundhGap,
@@ -403,7 +450,7 @@ export function addRideLayers(
       source: RIDE_IDS.dhundhGap,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': COLORS.gap,
+        'line-color': COLORS.ice,
         'line-opacity': 1,
         'line-width': 5,
       },
@@ -472,6 +519,7 @@ export const RIDE_OVERLAY_IDS = {
 const HEAVY_BASE_LAYERS = ['building', 'landcover-wood', 'landuse', 'park', 'waterway', 'railway', 'boundary', 'road-path'];
 
 export const RIDE_OVERLAY_LAYERS = {
+  accuracy: 'ride-accuracy-fill',
   cone: 'ride-cone-fill',
   travelled: 'ride-travelled-line',
   remaining: 'ride-remaining-line',
@@ -501,6 +549,17 @@ export function addRideOverlayLayers(map: maplibregl.Map) {
     map.addSource(RIDE_OVERLAY_IDS.stopPulse, { type: 'geojson', data: EMPTY_FC as never });
   }
 
+  // live accuracy circle: a soft sky disc around the reported position
+  if (!map.getLayer(RIDE_OVERLAY_LAYERS.accuracy)) {
+    map.addLayer({
+      id: RIDE_OVERLAY_LAYERS.accuracy,
+      type: 'fill',
+      source: RIDE_OVERLAY_IDS.rider,
+      filter: ['==', ['get', 'kind'], 'accuracy'],
+      layout: { visibility: 'none' },
+      paint: { 'fill-color': COLORS.sky, 'fill-opacity': 0.14 },
+    } as maplibregl.LayerSpecification);
+  }
   // headlight cone: low-opacity ice fan ahead of the rider (same source as the rider)
   if (!map.getLayer(RIDE_OVERLAY_LAYERS.cone)) {
     map.addLayer({

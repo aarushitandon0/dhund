@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import FogCanvas from '../../components/FogCanvas';
+import ErrorBoundary from '../../components/ErrorBoundary';
 import { useIsMobile, useReducedMotion } from '../../lib/motion';
-import { scrollToTarget } from '../../lib/scroll';
+import { scrollToRideStart } from '../../lib/scroll';
 import { getVisibility } from '../../data/dhundh';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -234,7 +235,7 @@ export default function Opening() {
       className="relative bg-night text-ice"
       style={{ height: reduced ? '100svh' : isMobile ? '170svh' : '200svh' }}
     >
-      <div className="sticky top-0 h-[100svh] overflow-hidden">
+      <div className="sticky top-0 flex h-[100svh] flex-col overflow-hidden">
         {/* night-to-dawn gradient: --night at the bottom, deep blue above, a faint --sky glow near the top */}
         <div className="opening-sky absolute inset-0" aria-hidden="true" />
         <div className="grid-night absolute inset-0 opacity-60" aria-hidden="true" />
@@ -242,7 +243,11 @@ export default function Opening() {
         {/* headline, visibility counter and sub-line sit under the fog */}
         <div
           ref={contentRef}
-          className="relative z-10 mx-auto flex h-full max-w-5xl flex-col items-center justify-center px-5 pb-28 pt-24 text-center"
+          className="relative z-10 mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col items-center justify-center px-5 text-center"
+          style={{
+            paddingTop: 'clamp(4.25rem, 11vh, 6rem)',
+            paddingBottom: 'clamp(0.5rem, 2vh, 1.5rem)',
+          }}
         >
           <div className="mono-label mb-4 text-[10px] uppercase tracking-[0.24em] text-mist/75 sm:mb-6 sm:text-[11px]">
             BUILT FOR DELIVERY RIDERS
@@ -251,8 +256,12 @@ export default function Opening() {
           <h1
             ref={headlineRef}
             aria-label="Visibility counter, illustrative"
-            className="display select-none text-ice"
-            style={{ fontSize: 'clamp(4.6rem, 15.5vw, 14rem)', lineHeight: 0.92, letterSpacing: '-0.04em' }}
+            className="display max-w-full select-none text-ice"
+            style={{
+              fontSize: 'clamp(3rem, min(15.5vw, 22vh), 14rem)',
+              lineHeight: 0.92,
+              letterSpacing: '-0.04em',
+            }}
           >
             <span className="relative inline-grid place-items-center">
               <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">
@@ -271,18 +280,21 @@ export default function Opening() {
 
           <div
             ref={visRef}
-            className="mt-6 flex items-baseline gap-3 font-mono text-[0.72rem] uppercase tracking-[0.24em] text-mist sm:mt-8 sm:text-[0.82rem]"
+            className="mt-[clamp(0.75rem,2.4vh,2rem)] flex items-baseline gap-3 font-mono text-[0.72rem] uppercase tracking-[0.24em] text-mist sm:text-[0.82rem]"
           >
             <span>Visibility</span>
           </div>
 
           <h2
             ref={subRef}
-            className="mt-5 max-w-2xl text-balance text-[1.3rem] font-medium leading-snug tracking-[-0.02em] text-ice sm:text-[1.7rem]"
+            className="mt-[clamp(0.75rem,2.2vh,1.25rem)] max-w-2xl text-balance text-[clamp(1.1rem,2.2vw,1.7rem)] font-medium leading-snug tracking-[-0.02em] text-ice"
           >
             The route planner for riders who deliver through fog.
           </h2>
-          <p ref={sublineRef} className="mt-3 max-w-xl text-[0.95rem] leading-relaxed text-mist sm:text-[1.05rem]">
+          <p
+            ref={sublineRef}
+            className="mt-[clamp(0.4rem,1.4vh,0.75rem)] max-w-xl text-[clamp(0.85rem,1.4vw,1.05rem)] leading-relaxed text-mist"
+          >
             Every route compared by time and by the help along the way. Visibility, air quality and an honest arrival
             time, all before the ride begins.
           </p>
@@ -293,7 +305,9 @@ export default function Opening() {
           <div ref={fogCursorRef} className="opening-fog-cursor absolute inset-0">
             <div ref={fogRef} className="absolute inset-0">
               <div className="opening-fog-haze absolute inset-0" />
-              <FogCanvas tone="dark" density={1} />
+              <ErrorBoundary fallback={null}>
+                <FogCanvas tone="dark" density={1} />
+              </ErrorBoundary>
             </div>
           </div>
         </div>
@@ -304,14 +318,14 @@ export default function Opening() {
           <div ref={beamRightRef} className="opening-beam left-[52%] sm:left-[46%]" />
         </div>
 
-        {/* big round scroll cue */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex justify-center sm:bottom-9">
+        {/* big round scroll cue, in normal flow below the hero text */}
+        <div className="opening-cue-wrap pointer-events-none relative z-40 flex flex-none justify-center pb-6 sm:pb-9">
           <button
             ref={cueRef}
             type="button"
-            onClick={() => scrollToTarget('#ride', { duration: 1.6 })}
+            onClick={() => scrollToRideStart(1.4)}
             aria-label="Scroll to ride"
-            className="opening-cue pointer-events-auto relative flex h-[88px] w-[88px] items-center justify-center rounded-full border border-ice/25 bg-night/45 text-ice transition-colors duration-300 hover:border-ice/55 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky sm:h-[120px] sm:w-[120px]"
+            className="opening-cue pointer-events-auto relative flex h-[72px] w-[72px] items-center justify-center rounded-full border border-ice/25 bg-night/45 text-ice transition-colors duration-300 hover:border-ice/55 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky sm:h-[104px] sm:w-[104px]"
           >
             <svg ref={ringRef} viewBox="0 0 120 120" className="absolute inset-0 h-full w-full" aria-hidden="true">
               <defs>

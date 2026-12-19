@@ -107,6 +107,14 @@ export default function FogCanvas({
     let flakes: Flake[] = [];
     let textures: Record<'light' | 'dark', HTMLCanvasElement[]> = { light: [], dark: [] };
     let textureKey = '';
+    // Adaptive quality: when frames are slow, draw at a lower backing resolution
+    // and at half frame rate so the fog never competes with the map.
+    const QUALITY_STEPS = [1, 0.7, 0.5] as const;
+    let qualityStep = 0;
+    let quality = 1;
+    let slow = false;
+    let slowFrames = 0;
+    let frameSkip = false;
     const layers: Layer[] = [
       { scale: 3.6, vx: 5.5, vy: 1.6, alpha: 0.85, offX: 0, offY: 0 },
       { scale: 2.7, vx: -3.6, vy: 1.1, alpha: 0.7, offX: 120, offY: 40 },
@@ -137,7 +145,8 @@ export default function FogCanvas({
       const key = `${cw}x${ch}`;
       if (key === textureKey) return;
       textureKey = key;
-      const mx = Math.round(MARGIN * SCALE);
+      const effScale = SCALE * quality;
+      const mx = Math.round(MARGIN * effScale);
       textures = {
         light: layers.map((L, i) => makeLayerTexture('light', i, cw + mx * 2, ch + mx * 2, L.scale)),
         dark: layers.map((L, i) => makeLayerTexture('dark', i, cw + mx * 2, ch + mx * 2, L.scale)),
@@ -148,12 +157,13 @@ export default function FogCanvas({
       const rect = canvas.getBoundingClientRect();
       w = Math.max(1, Math.round(rect.width));
       h = Math.max(1, Math.round(rect.height));
-      const cw = Math.max(1, Math.round(w * SCALE));
-      const ch = Math.max(1, Math.round(h * SCALE));
+      const effScale = SCALE * quality;
+      const cw = Math.max(1, Math.round(w * effScale));
+      const ch = Math.max(1, Math.round(h * effScale));
       canvas.width = cw;
       canvas.height = ch;
-      // draw in CSS pixels; the backing store is half resolution
-      ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+      // draw in CSS pixels; the backing store is a fraction of CSS resolution
+      ctx.setTransform(effScale, 0, 0, effScale, 0, 0);
       buildTextures();
       seedFlakes();
       if (reducedRef.current) draw();
@@ -177,7 +187,8 @@ export default function FogCanvas({
           const ox = (((L.offX + time * L.vx) % MARGIN) + MARGIN) % MARGIN;
           const oy = (((L.offY + time * L.vy) % MARGIN) + MARGIN) % MARGIN;
           ctx.globalAlpha = Math.min(1, L.alpha * density);
-          ctx.drawImage(tex[i], ox - MARGIN, oy - MARGIN, tex[i].width / SCALE, tex[i].height / SCALE);
+          const effScale = SCALE * quality;
+          ctx.drawImage(tex[i], ox - MARGIN, oy - MARGIN, tex[i].width / effScale, tex[i].height / effScale);
         }
         ctx.globalAlpha = 1;
       }
@@ -234,12 +245,34 @@ export default function FogCanvas({
 
     drawRef.current = draw;
 
+    let lastSlowCheck = 0;
     const tick = (now: number) => {
       raf = 0;
       if (!visible || document.hidden) return;
-      const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+      const rawMs = last ? now - last : 16;
+      const dt = last ? Math.min(0.05, rawMs / 1000) : 0.016;
       last = now;
       time += dt;
+      // Slow-frame detection: average over 20 frames, then lower quality once.
+      if (rawMs > 0 && rawMs < 500) {
+        slowFrames += 1;
+        if (slowFrames >= 20) {
+          const avg = (now - lastSlowCheck) / slowFrames;
+          lastSlowCheck = now;
+          slowFrames = 0;
+          if (avg > 30 && qualityStep < QUALITY_STEPS.length - 1) {
+            qualityStep += 1;
+            quality = QUALITY_STEPS[qualityStep];
+            slow = true;
+            frameSkip = false;
+            textureKey = '';
+            resize();
+            if (!reducedRef.current) rafReschedule();
+            return;
+          }
+          if (avg < 20) slow = false;
+        }
+      }
       if (!reducedRef.current) {
         for (const f of flakes) {
           f.y += f.vy * dt;
@@ -249,13 +282,26 @@ export default function FogCanvas({
           }
         }
       }
+      // In slow mode, draw every other frame (about 30 fps).
+      if (slow) {
+        frameSkip = !frameSkip;
+        if (frameSkip) {
+          raf = requestAnimationFrame(tick);
+          return;
+        }
+      }
       draw();
       if (!reducedRef.current) raf = requestAnimationFrame(tick);
+    };
+    const rafReschedule = () => {
+      if (!raf && !reducedRef.current) raf = requestAnimationFrame(tick);
     };
 
     const start = () => {
       if (raf || reducedRef.current) return;
       last = 0;
+      lastSlowCheck = performance.now();
+      slowFrames = 0;
       raf = requestAnimationFrame(tick);
     };
     const stop = () => {

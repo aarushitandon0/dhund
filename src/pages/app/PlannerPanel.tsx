@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { ApiError, AppPlan, CityInfo, GapSelection, PlanPlace, WireReport } from '../../data/api';
+import { useEffect, useState } from 'react';
+import type { ApiError, AppPlan, CityInfo, GapSelection, PlanPlace, WireConditions, WireReport } from '../../data/api';
 import {
   buildPaths,
   defaultSelection,
@@ -17,6 +17,19 @@ import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
 import PathList from './PathList';
 import PlaceField, { type FieldKey, type FieldValue } from './PlaceField';
 import TradeOffChart from './TradeOffChart';
+import {
+  FOG_BANDS,
+  bandById,
+  bandForVisibility,
+  checkReading,
+  liveReasonLine,
+  previewReasonLine,
+  resolveLimit,
+  suggestForBand,
+  type FogBand,
+  type FogBandId,
+  type FogBandLimits,
+} from '../../lib/fogBands';
 
 export type { PlannerDisplay };
 
@@ -47,6 +60,11 @@ interface PlannerPanelProps {
   parkingOn: boolean;
   onParkingOn: (on: boolean) => void;
   conditionsFeature: boolean;
+  /** undefined while loading, null when missing. */
+  conditions?: WireConditions | null;
+  fogBandLimits: FogBandLimits;
+  /** False in demo mode: the demo trip keeps its fixed numbers. */
+  allowLiveFog?: boolean;
   plan: AppPlan | null;
   loading: boolean;
   slow: boolean;
@@ -435,7 +453,7 @@ function PlacesPreview({
         </p>
       )}
       {closed && previewGapM !== null && (
-        <p role="status" className="mono-num mt-2 text-[12px] text-gap">
+        <p role="status" className="mono-num mt-2 text-[12px] text-sky">
           Pretending {closed.name ?? 'this place'} is closed: longest gap {formatGap(previewGapM)}
         </p>
       )}
@@ -478,6 +496,9 @@ export default function PlannerPanel({
   parkingOn,
   onParkingOn,
   conditionsFeature,
+  conditions,
+  fogBandLimits,
+  allowLiveFog = true,
   plan,
   loading,
   slow,
@@ -500,6 +521,70 @@ export default function PlannerPanel({
 }: PlannerPanelProps) {
   const sel = plan ? selectRoute(plan, gapSel) : null;
   const paths = plan ? buildPaths(plan) : [];
+  const [fogReason, setFogReason] = useState<string | null>(null);
+  const [fogHold, setFogHold] = useState(false);
+  const [previewBand, setPreviewBand] = useState<FogBandId | 'off'>('off');
+  const [pendingMatch, setPendingMatch] = useState(false);
+
+  // A new trip or city starts with no fog suggestion applied.
+  useEffect(() => {
+    setFogReason(null);
+    setFogHold(false);
+    setPreviewBand('off');
+    setPendingMatch(false);
+  }, [city.id, pickup, drop]);
+
+  const applyFogBand = (band: FogBand, kind: 'live' | 'preview', visibilityText = '') => {
+    if (!plan) return;
+    const suggestion = suggestForBand(band, fogBandLimits);
+    const resolved = resolveLimit(suggestion.limitM, plan.options);
+    if (resolved.limitM !== null) onGapSel(resolved.limitM);
+    else if (resolved.fallbackFastest) onGapSel('fastest');
+    setFogHold(suggestion.holdOrders);
+    setFogReason(
+      kind === 'live'
+        ? liveReasonLine(visibilityText, band, resolved)
+        : previewReasonLine(band, resolved),
+    );
+  };
+
+  const applyLiveConditions = (cond: WireConditions | null) => {
+    const fresh = checkReading(cond, Date.now());
+    if (fresh.status !== 'ok') {
+      setFogHold(false);
+      setPreviewBand('off');
+      setFogReason(fresh.reason);
+      return;
+    }
+    const band = bandForVisibility(fresh.visibilityM);
+    setPreviewBand('off');
+    applyFogBand(band, 'live', fresh.visibilityText);
+  };
+
+  const onMatchTodaysFog = () => {
+    if (!allowLiveFog) return;
+    if (!conditionsFeature) {
+      setFogHold(false);
+      setFogReason('Live airport visibility is not available from this API, so no limit was set.');
+      return;
+    }
+    if (conditions === undefined) {
+      setPendingMatch(true);
+      setFogHold(false);
+      setFogReason('Checking the latest airport reading…');
+      return;
+    }
+    applyLiveConditions(conditions);
+  };
+
+  // If the visitor tapped "Match today's fog" while the reading was still
+  // loading, apply it as soon as the reading arrives.
+  useEffect(() => {
+    if (!pendingMatch || conditions === undefined) return;
+    setPendingMatch(false);
+    applyLiveConditions(conditions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingMatch, conditions]);
   const selectedPath = plan ? pathForSelection(paths, gapSel) : null;
   const defaultPath = plan ? pathForSelection(paths, defaultSelection(plan)) : null;
   const helpLabel =
@@ -511,6 +596,9 @@ export default function PlannerPanel({
 
   return (
     <div className="flex flex-col gap-5">
+      <p className="text-[15px] leading-relaxed text-mist/85">
+        For the rider, before the ride: compare routes and choose one.
+      </p>
       {/* trip */}
       <section aria-label="Trip">
         <div className="mb-2.5 flex items-center justify-between">
@@ -523,6 +611,8 @@ export default function PlannerPanel({
             tone="pickup"
             value={pickup}
             presets={city.presets}
+            cityId={city.id}
+            cityName={city.name}
             armed={armed === 'pickup'}
             onArm={() => onArm(armed === 'pickup' ? null : 'pickup')}
             onSelectPreset={(p) => onPickup({ name: p.name, coord: [p.lon, p.lat] })}
@@ -548,6 +638,8 @@ export default function PlannerPanel({
             tone="drop"
             value={drop}
             presets={city.presets}
+            cityId={city.id}
+            cityName={city.name}
             armed={armed === 'drop'}
             onArm={() => onArm(armed === 'drop' ? null : 'drop')}
             onSelectPreset={(p) => onDrop({ name: p.name, coord: [p.lon, p.lat] })}
@@ -643,12 +735,80 @@ export default function PlannerPanel({
 
       {plan && sel && (
         <>
+          {/* match today's fog, or preview a fog level (optional; the slider still works by hand) */}
+          <section
+            aria-label="Match today's fog"
+            className="rounded-xl border border-white/8 bg-white/[0.03] p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[15px] font-medium text-frost">Match today's fog</div>
+                <div className="text-[12px] text-mist/70">Sets the longest-gap limit from the airport reading</div>
+              </div>
+              <button
+                type="button"
+                onClick={onMatchTodaysFog}
+                disabled={!allowLiveFog}
+                title={allowLiveFog ? undefined : 'Demo mode keeps its fixed trip numbers'}
+                className="rounded-lg border border-sky/60 px-3 text-[13px] font-medium text-sky transition-colors duration-200 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky disabled:cursor-not-allowed disabled:border-white/15 disabled:text-mist/45"
+                style={{ minHeight: 40 }}
+              >
+                Match today's fog
+              </button>
+            </div>
+            {!allowLiveFog && (
+              <p className="mt-1.5 text-[12px] leading-snug text-mist/65">
+                Demo mode keeps its fixed trip numbers and never uses live weather.
+              </p>
+            )}
+            <label className="mt-3 flex flex-col gap-1">
+              <span className="mono-label text-[11px] text-mist/75">Preview, not live</span>
+              <select
+                aria-label="Preview a fog level (not live)"
+                value={previewBand}
+                onChange={(e) => {
+                  const v = e.target.value as FogBandId | 'off';
+                  setPreviewBand(v);
+                  if (v === 'off') {
+                    setFogReason(null);
+                    setFogHold(false);
+                    return;
+                  }
+                  applyFogBand(bandById(v), 'preview');
+                }}
+                className="rounded-lg border border-white/12 bg-night/70 px-2.5 text-[14px] text-frost outline-none focus:border-sky/60"
+                style={{ minHeight: 40 }}
+              >
+                <option value="off">Off — no preview</option>
+                {FOG_BANDS.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label} ({b.rangeText})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {fogReason && (
+              <p role="status" className="mt-2 rounded-lg border border-sky/30 bg-sky/10 px-2.5 py-1.5 text-[13px] leading-snug text-frost">
+                {fogReason}
+              </p>
+            )}
+            {fogHold && (
+              <p className="mt-1.5 rounded-lg border border-ember/40 bg-ember/10 px-2.5 py-1.5 text-[12px] leading-snug text-frost">
+                Very dense fog: Dhundh suggests holding new orders.
+              </p>
+            )}
+            <p className="mt-2 text-[11px] leading-relaxed text-mist/65">
+              Visibility is measured at the airport, not on each road. It never means a route has better visibility or
+              less fog.
+            </p>
+          </section>
+
           {/* gap slider */}
           <GapSlider plan={plan} gapSel={gapSel} onGapSel={onGapSel} helpLabel={helpLabel} />
 
           {/* key numbers: two-column card, ~40 px numerals */}
           <section aria-label="Result" className="holo relative rounded-xl p-4">
-            <div className="grid grid-cols-2 gap-x-4">
+            <div className="result-grid grid grid-cols-2 gap-x-4">
               <div>
                 <div className="mono-label text-[12px] text-mist/75">Longest gap · fastest</div>
                 <div className="mono-num mt-1.5 text-[2.5rem] font-medium leading-none text-gap">
@@ -660,7 +820,7 @@ export default function PlannerPanel({
               </div>
               <div className="border-l border-white/10 pl-4">
                 <div className="mono-label text-[12px] text-mist/75">Longest gap · Dhundh</div>
-                <div className="mono-num mt-1.5 text-[2.5rem] font-medium leading-none text-gap">
+                <div className="mono-num mt-1.5 text-[2.5rem] font-medium leading-none text-sky">
                   {previewGapM !== null ? formatGap(previewGapM) : <DisplayText store={display} format={fmtDhundhGap} />}
                 </div>
                 <div className="mono-num mt-2 text-[12px] text-mist/70">

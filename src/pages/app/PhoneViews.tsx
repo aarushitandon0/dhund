@@ -8,6 +8,8 @@ import type { RideSnapshot, RideStore } from '../../lib/rideStore';
 export interface RideLink {
   active: boolean;
   store: RideStore;
+  delivered?: boolean;
+  kind?: 'sim' | 'live';
 }
 
 export function PhoneFrame({
@@ -143,16 +145,21 @@ export function RiderPhone({
   }, [route, ride?.active, ride?.store]);
 
   const arrival = departureMin + route.minutes;
+  const isLive = Boolean(ride?.active && ride?.kind === 'live');
 
   return (
-    <PhoneFrame label="Rider view phone mock-up: simulated ride">
+    <PhoneFrame label={isLive ? 'Rider view phone mock-up: live ride' : 'Rider view phone mock-up: simulated ride'}>
       <div className="flex h-full flex-col bg-night text-frost">
         <StatusBar time={clock12(departureMin)} />
         <div className="flex flex-1 flex-col px-5 pb-6 pt-8">
           <div className="flex items-center justify-between">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Rider view</span>
-            <span className="mono-label whitespace-nowrap rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-mist/75">
-              Simulated ride
+            <span
+              className={`mono-label whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] ${
+                isLive ? 'border-sky/50 bg-sky/10 text-sky' : 'border-white/15 text-mist/75'
+              }`}
+            >
+              {isLive ? 'Live ride' : 'Simulated ride'}
             </span>
           </div>
 
@@ -191,8 +198,8 @@ export function RiderPhone({
           </div>
 
           <p className="mt-4 text-[12px] leading-relaxed text-mist/70">
-            Simulated ride, <span ref={pctRef}>0</span>% along the selected route ({formatGap(route.longestGapM)} longest
-            gap). Stops: {plan.definitionLabel}.
+            {isLive ? 'Live ride' : 'Simulated ride'}, <span ref={pctRef}>0</span>% along the selected route (
+            {formatGap(route.longestGapM)} longest gap). Stops: {plan.definitionLabel}.
           </p>
         </div>
       </div>
@@ -206,13 +213,17 @@ export function CustomerPhone({
   departureMin,
   onDeparture,
   ride,
+  dropName,
 }: {
   plan: AppPlan;
   gapSel: GapSelection;
   departureMin: number;
   onDeparture: (min: number) => void;
   ride?: RideLink;
+  dropName?: string | null;
 }) {
+  const delivered = Boolean(ride?.delivered && !ride?.active);
+  const liveKind = ride?.kind === 'live';
   const sel = useMemo(() => selectRoute(plan, gapSel), [plan, gapSel]);
   const route = sel.route;
   const arrival = departureMin + route.minutes;
@@ -245,7 +256,13 @@ export function CustomerPhone({
           <div className="flex items-center justify-between">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Customer view</span>
             <span className="mono-label whitespace-nowrap rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-mist/75">
-              {ride?.active ? 'Ride running' : 'Live plan'}
+              {delivered
+                ? 'Delivered'
+                : ride?.active
+                  ? liveKind
+                    ? 'Live ride running'
+                    : 'Simulated ride running'
+                  : 'Live plan'}
             </span>
           </div>
 
@@ -266,7 +283,17 @@ export function CustomerPhone({
             />
           </label>
 
-          {ride?.active ? (
+          {delivered ? (
+            <div className="mt-auto">
+              <div className="mono-label text-[12px] text-mist/75">Status</div>
+              <div className="mono-num mt-2 text-[2.6rem] font-medium leading-none tracking-[-0.03em] text-frost">
+                Delivered
+              </div>
+              <p className="mt-3 text-[15px] leading-snug text-frost">
+                Arrived at {dropName ?? 'the drop'}. This ride has ended.
+              </p>
+            </div>
+          ) : ride?.active ? (
             <div className="mt-auto">
               <div className="mono-label text-[12px] text-mist/75">Rider on the way</div>
               <div className="mono-num mt-2 text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-frost">
@@ -306,7 +333,7 @@ export function CustomerPhone({
           <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-3">
             <div>
               <div className="mono-label text-[11px] text-mist/70">Longest gap</div>
-              <div className="mono-num mt-1 text-[15px] text-gap">{formatGap(route.longestGapM)}</div>
+              <div className="mono-num mt-1 text-[15px] text-sky">{formatGap(route.longestGapM)}</div>
             </div>
             <div>
               <div className="mono-label text-[11px] text-mist/70">Distance</div>

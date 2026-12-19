@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { Link } from 'react-router-dom';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import * as maplibregl from 'maplibre-gl';
 import MapView from '../components/MapView';
 import FogCanvas, { type FogStop } from '../components/FogCanvas';
+import ErrorBoundary from '../components/ErrorBoundary';
 import { MapCredit } from '../components/MapChrome';
 import { Logo } from '../components/Logo';
 import {
+  ApiError,
   adaptPlan,
   buildPaths,
   clearPlanCache,
@@ -25,16 +35,16 @@ import {
   roundCoord,
   selectRoute,
   toApiError,
-  type ApiError,
   type AppPlan,
   type CityInfo,
   type GapSelection,
   type PlanPlace,
   type PlanRoute,
+  type WireConditions,
   type WireReport,
 } from '../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes, type LngLat } from '../data/dhundh';
-import { lineLength, pointAtDistance, sliceLine } from '../lib/geo';
+import { haversine, lineLength, pointAtDistance, sliceLine } from '../lib/geo';
 import { useMediaQuery, useReducedMotion } from '../lib/motion';
 import {
   COLORS,
@@ -54,11 +64,15 @@ import {
 import { createBlindTileState, setBlindTilesVisible, syncBlindTiles } from '../lib/blindTiles';
 import { ensurePlaceMarkerImage, warmPlaceMarkerImages } from '../lib/placeMarkers';
 import {
+  accuracyCircle,
   bearingAt,
   bearingBetween,
   buildRideLine,
   headlightCone,
+  isHeadingReliable,
+  isOffRoute,
   pointAt,
+  projectOnRoute,
   round10,
   sliceWithCum,
   smoothAngle,
@@ -76,6 +90,10 @@ import PlaceCard from './app/PlaceCard';
 import BlindSpotsPanel from './app/BlindSpotsPanel';
 import MapControls, { type ViewMode } from './app/MapControls';
 import RideHud from './app/RideHud';
+import LiveHud, { type LiveHudState } from './app/LiveHud';
+import SharedTripLine from './app/SharedTripLine';
+import { loadConditions } from './app/ConditionsBlock';
+import { defaultFogBandLimits, type FogBandLimits } from '../lib/fogBands';
 import { labelForCoord, type FieldKey, type FieldValue } from './app/PlaceField';
 
 type Tab = 'planner' | 'rider' | 'customer' | 'blind' | 'delivery';
@@ -118,6 +136,26 @@ interface RideEngine {
   lastAngled: boolean | null;
 }
 
+interface LiveEngine {
+  watchId: number | null;
+  line: RideLine;
+  route: PlanRoute;
+  distanceM: number;
+  limitM: number;
+  stops: RideStop[];
+  follow: boolean;
+  bearing: number;
+  lastFix: { pos: LngLat; accuracy: number; heading: number | null; speed: number | null; t: number } | null;
+  lastMovedPos: LngLat | null;
+  lastMovedAt: number;
+  offRoute: boolean;
+  arrived: boolean;
+  lastHudAt: number;
+  lastLineUpdate: number;
+  wakeLock: { release?: () => Promise<void> } | null;
+  replanTimer: number | null;
+}
+
 const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'planner', label: 'Planner', short: 'Planner' },
   { id: 'rider', label: 'Rider view', short: 'Rider' },
@@ -127,6 +165,36 @@ const TABS: { id: Tab; label: string; short: string }[] = [
 ];
 
 const PEEK_H = 204;
+const PANEL_DEFAULT_W = 380;
+const PANEL_MIN_W = 320;
+const PANEL_STORAGE_KEY = 'dhundh.panelWidth';
+
+function maxPanelWidth(): number {
+  if (typeof window === 'undefined') return 960;
+  return Math.max(PANEL_MIN_W, Math.round(window.innerWidth * 0.5));
+}
+
+function clampPanelWidth(w: number): number {
+  return Math.max(PANEL_MIN_W, Math.min(maxPanelWidth(), Math.round(w)));
+}
+
+function readStoredPanelWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(PANEL_STORAGE_KEY);
+    const n = raw === null ? NaN : Number(raw);
+    return Number.isFinite(n) ? clampPanelWidth(n) : PANEL_DEFAULT_W;
+  } catch {
+    return PANEL_DEFAULT_W;
+  }
+}
+
+function storePanelWidth(w: number) {
+  try {
+    window.localStorage.setItem(PANEL_STORAGE_KEY, String(Math.round(w)));
+  } catch {
+    // storage may be blocked; the width still works for this session
+  }
+}
 
 function snapHeight(snap: SheetSnap, vh: number): number {
   if (snap === 'peek') return PEEK_H;
@@ -217,6 +285,9 @@ function otherPathsFC(paths: { letter: string; key: string; route: PlanRoute }[]
 export default function AppPage() {
   const reduced = useReducedMotion();
   const isMobile = useMediaQuery('(max-width: 767px)');
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const mode = searchParams.get('mode');
 
   const [cityList, setCityList] = useState<CityInfo[] | null>(null);
   const [citiesError, setCitiesError] = useState<ApiError | null>(null);
@@ -259,7 +330,11 @@ export default function AppPage() {
   const [dragging, setDragging] = useState(false);
   const [vh, setVh] = useState(() => (typeof window !== 'undefined' ? window.innerHeight : 800));
   const [mapReady, setMapReady] = useState(false);
-  const [panelW, setPanelW] = useState(380);
+  const [mapPainted, setMapPainted] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
+  const [panelW, setPanelW] = useState<number>(() => readStoredPanelWidth());
+  const [panelDragging, setPanelDragging] = useState(false);
+  const panelDragRef = useRef<{ startX: number; startW: number; width: number; pointerId: number } | null>(null);
   const [departureMin, setDepartureMin] = useState(360); // 6:00 AM
 
   // camera view (remembered for the page session only)
@@ -267,13 +342,29 @@ export default function AppPage() {
   const [tilt, setTilt] = useState(60);
   const [fitNonce, setFitNonce] = useState(0);
 
-  // simulated ride lifecycle (high-frequency numbers live in rideStore)
+  // ride lifecycle (high-frequency numbers live in rideStore)
   const [rideActive, setRideActive] = useState(false);
+  const [rideKind, setRideKind] = useState<'sim' | 'live' | null>(null);
+  const [rideDelivered, setRideDelivered] = useState(false);
   const [ridePaused, setRidePaused] = useState(false);
   const [rideArrived, setRideArrived] = useState(false);
   const [rideFollow, setRideFollow] = useState(true);
   const [rideSpeed, setRideSpeed] = useState(8);
   const [rideLabel, setRideLabel] = useState('');
+
+  // demo / live choice panel and live follow-mode status
+  const [choiceDismissed, setChoiceDismissed] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('dhundh.choiceDismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [liveStage, setLiveStage] = useState<'idle' | 'locating' | 'ready' | 'outside' | 'error'>('idle');
+  const [liveMsg, setLiveMsg] = useState<string | null>(null);
+  const [liveHud, setLiveHud] = useState<LiveHudState | null>(null);
+  const [fogBandLimits, setFogBandLimits] = useState<FogBandLimits>(() => defaultFogBandLimits());
+  const [conditions, setConditions] = useState<WireConditions | null | undefined>(undefined);
 
   const city = useMemo(() => cityList?.find((c) => c.id === cityId) ?? null, [cityList, cityId]);
   const parkingAvailable = Boolean(city?.definitions?.includes('P'));
@@ -332,6 +423,12 @@ export default function AppPage() {
   );
   if (!rideStoreRef.current) rideStoreRef.current = createRideStore();
   const rideEngineRef = useRef<RideEngine | null>(null);
+  const liveEngineRef = useRef<LiveEngine | null>(null);
+  const cityIdRef = useRef(cityId);
+  cityIdRef.current = cityId;
+  const dropRef = useRef(drop);
+  dropRef.current = drop;
+  const modeAppliedRef = useRef('');
   const rafRef = useRef(0);
   const rideTickRef = useRef<(now: number) => void>(() => {});
   const rideDragRef = useRef<() => void>(() => {});
@@ -415,6 +512,19 @@ export default function AppPage() {
       setLoading(false);
       return;
     }
+    // Check trip length before calling the API, with the limit the API reports.
+    const maxTripM = cityListRef.current?.find((c) => c.id === cityId)?.max_trip_m ?? 8000;
+    if (haversine(pickup.coord, drop.coord) > maxTripM) {
+      setLoading(false);
+      setPlan(null);
+      setError(
+        new ApiError(
+          'too_far',
+          `This trip is longer than Dhundh plans for now (${Math.round(maxTripM / 1000)} km).`,
+        ),
+      );
+      return;
+    }
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const seq = ++reqSeq.current;
@@ -444,6 +554,23 @@ export default function AppPage() {
       window.clearTimeout(timer);
     };
   }, [cityId, pickup, drop, retryTick, definition]);
+
+  // ---- airport visibility for "Match today's fog" (same cached /conditions call) ----
+  const conditionsFeature = healthFeatures.includes('conditions');
+  useEffect(() => {
+    let alive = true;
+    setConditions(undefined);
+    if (!cityId || !conditionsFeature) {
+      setConditions(null);
+      return;
+    }
+    loadConditions(cityId).then((c) => {
+      if (alive) setConditions(c);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [cityId, conditionsFeature]);
 
   // ---- rider reports: current reports for the city -------------------------
   useEffect(() => {
@@ -523,6 +650,18 @@ export default function AppPage() {
   useEffect(() => {
     if (tab !== 'delivery' || !cityId || !pickup || !drop) {
       setRuleLoading(false);
+      return;
+    }
+    const maxTripM = cityListRef.current?.find((c) => c.id === cityId)?.max_trip_m ?? 8000;
+    if (haversine(pickup.coord, drop.coord) > maxTripM) {
+      setRuleLoading(false);
+      setRulePlan(null);
+      setRuleError(
+        new ApiError(
+          'too_far',
+          `This trip is longer than Dhundh plans for now (${Math.round(maxTripM / 1000)} km).`,
+        ),
+      );
       return;
     }
     let cancelled = false;
@@ -735,14 +874,35 @@ export default function AppPage() {
 
   const endRide = () => {
     const eng = rideEngineRef.current;
+    const live = liveEngineRef.current;
     const map = mapRef.current;
+    const wasActive = Boolean(eng?.active || live);
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
     }
+    if (live) {
+      if (live.replanTimer !== null) window.clearTimeout(live.replanTimer);
+      if (live.watchId !== null) {
+        try {
+          navigator.geolocation.clearWatch(live.watchId);
+        } catch {
+          // watching already stopped
+        }
+      }
+      try {
+        void live.wakeLock?.release?.();
+      } catch {
+        // wake lock already released
+      }
+      liveEngineRef.current = null;
+    }
+    setLiveHud(null);
     const prevView = eng?.prevView ?? viewModeRef.current;
     if (eng) eng.active = false;
     rideEngineRef.current = null;
+    if (wasActive) setRideDelivered(true);
+    setRideKind(null);
     if (map) {
       for (const id of Object.values(RIDE_OVERLAY_IDS)) {
         (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(emptyFC() as never);
@@ -764,6 +924,439 @@ export default function AppPage() {
     setFitNonce((n) => n + 1);
   };
   endRideRef.current = endRide;
+
+  // ---- demo trip, live mode and follow mode -------------------------------
+  const applyDemoTrip = useCallback(() => {
+    const list = cityListRef.current ?? [];
+    const lk = list.find((c) => c.id === 'lucknow') ?? list[0];
+    if (!lk) return;
+    const t = defaultTrip(lk);
+    setCityId(lk.id);
+    setPickup(t.pickup);
+    setDrop(t.drop);
+    setGapSel('fastest');
+    setError(null);
+    setGeoMsg(null);
+    setArmed(null);
+    setLiveStage('idle');
+    setLiveMsg(null);
+  }, []);
+
+  const dismissChoice = useCallback(() => {
+    setChoiceDismissed(true);
+    try {
+      window.sessionStorage.setItem('dhundh.choiceDismissed', '1');
+    } catch {
+      // storage may be blocked; the panel still closes for this session
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!cityList) return;
+    if (mode === 'demo') {
+      if (modeAppliedRef.current !== 'demo') {
+        modeAppliedRef.current = 'demo';
+        applyDemoTrip();
+        dismissChoice();
+      }
+    } else if (mode === 'live') {
+      modeAppliedRef.current = 'live';
+    } else if (mode === 'choose') {
+      modeAppliedRef.current = 'choose';
+    } else {
+      modeAppliedRef.current = '';
+    }
+  }, [mode, cityList, applyDemoTrip, dismissChoice]);
+
+  const goDemo = () => {
+    dismissChoice();
+    navigate('/app?mode=demo', { replace: true });
+    applyDemoTrip();
+  };
+
+  const liveLocate = useCallback(() => {
+    setLiveMsg(null);
+    setGeoMsg(null);
+    if (!('geolocation' in navigator)) {
+      setLiveStage('error');
+      setLiveMsg("This browser can't share a location. Search any two places, or try a demo trip.");
+      return;
+    }
+    setLiveStage('locating');
+    setGeoBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoBusy(false);
+        const coord: LngLat = [roundCoord(pos.coords.longitude, 5), roundCoord(pos.coords.latitude, 5)];
+        const list = cityListRef.current ?? [];
+        const inside = list.find((c) => insideBbox(coord, c.bbox));
+        if (!inside) {
+          setLiveStage('outside');
+          setLiveMsg('Dhundh covers Delhi and Lucknow for now.');
+          return;
+        }
+        const accuracy = Math.round(pos.coords.accuracy);
+        setCityId(inside.id);
+        setPickup({ name: 'Your location', coord });
+        setDrop(null);
+        setGapSel('fastest');
+        setError(null);
+        setArmed(null);
+        setLiveStage('ready');
+        setGeoMsg(
+          accuracy > 150
+            ? `Pickup set to your location (accurate to about ${accuracy} m). Search for a drop.`
+            : 'Pickup set to your location. Search for a drop.',
+        );
+        dismissChoice();
+      },
+      (err) => {
+        setGeoBusy(false);
+        setLiveStage('error');
+        if (err.code === 1) {
+          setLiveMsg('Location permission was refused. Search any two places, or try a demo trip.');
+        } else if (err.code === 2) {
+          setLiveMsg("Couldn't get a location signal. Search any two places, or try a demo trip.");
+        } else if (err.code === 3) {
+          setLiveMsg('Location took too long to answer. Search any two places, or try a demo trip.');
+        } else {
+          setLiveMsg("Couldn't get your location. Search any two places, or try a demo trip.");
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  }, [dismissChoice]);
+
+  const requestWakeLock = useCallback((eng: LiveEngine) => {
+    try {
+      const nav = navigator as Navigator & {
+        wakeLock?: { request: (type: string) => Promise<{ release?: () => Promise<void> }> };
+      };
+      if (!nav.wakeLock) return;
+      nav.wakeLock
+        .request('screen')
+        .then((lock) => {
+          if (liveEngineRef.current === eng) eng.wakeLock = lock;
+          else void lock.release?.();
+        })
+        .catch(() => {});
+    } catch {
+      // wake lock is optional
+    }
+  }, []);
+
+  useEffect(() => {
+    const onVis = () => {
+      const eng = liveEngineRef.current;
+      if (!document.hidden && eng && !eng.wakeLock) requestWakeLock(eng);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [requestWakeLock]);
+
+  const handleLivePosition = (pos: GeolocationPosition) => {
+    const live = liveEngineRef.current;
+    const map = mapRef.current;
+    if (!live || !map) return;
+    const now = performance.now();
+    const coord: LngLat = [pos.coords.longitude, pos.coords.latitude];
+    const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.max(0, pos.coords.accuracy) : 50;
+    const heading =
+      typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading) ? pos.coords.heading : null;
+    let speed: number | null =
+      typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null;
+    if (speed === null && live.lastFix) {
+      const dt = (now - live.lastFix.t) / 1000;
+      if (dt > 0.2) speed = haversine(live.lastFix.pos, coord) / dt;
+    }
+    live.lastFix = { pos: coord, accuracy, heading, speed, t: now };
+
+    if (!live.lastMovedPos || haversine(live.lastMovedPos, coord) > 4) {
+      live.lastMovedPos = coord;
+      live.lastMovedAt = now;
+    }
+
+    const proj = projectOnRoute(live.line, coord);
+    const offRoute = isOffRoute(proj.distanceM, accuracy);
+    const distToDrop = haversine(coord, live.route.geometry[live.route.geometry.length - 1]);
+    const arrived = !offRoute && (proj.alongM >= live.distanceM - 20 || distToDrop < 30);
+    live.offRoute = offRoute;
+    live.arrived = live.arrived || arrived;
+
+    const distanceM = Math.max(1, live.distanceM);
+    const alongM = Math.max(0, Math.min(live.line.total, proj.alongM));
+    const progress = Math.max(0, Math.min(1, alongM / live.line.total));
+    const remainingM = Math.max(0, distanceM - proj.alongM);
+    const remainingMin = live.arrived ? 0 : Math.max(0, Math.round(live.route.minutes * (1 - progress)));
+    const nowDate = new Date();
+    const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+    const arrivalClock = formatClock(nowMin + remainingMin);
+    const next = live.arrived ? null : (live.stops.find((s) => s.atM > proj.alongM + 5) ?? null);
+    const nextDist = next ? Math.max(0, next.atM - proj.alongM) : null;
+
+    // rider dot + accuracy circle (no headlight cone in live mode)
+    const riderSrc = map.getSource(RIDE_OVERLAY_IDS.rider) as maplibregl.GeoJSONSource | undefined;
+    const accRadius = Math.max(5, Math.min(accuracy, 500));
+    riderSrc?.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { kind: 'accuracy' },
+          geometry: { type: 'Polygon', coordinates: [accuracyCircle(coord, accRadius)] },
+        },
+        { type: 'Feature', properties: { kind: 'rider', pulse: -1 }, geometry: { type: 'Point', coordinates: coord } },
+      ],
+    } as never);
+
+    if (now - live.lastLineUpdate >= 250 || live.arrived) {
+      live.lastLineUpdate = now;
+      const travSrc = map.getSource(RIDE_OVERLAY_IDS.travelled) as maplibregl.GeoJSONSource | undefined;
+      const remSrc = map.getSource(RIDE_OVERLAY_IDS.remaining) as maplibregl.GeoJSONSource | undefined;
+      travSrc?.setData(lineFC(sliceWithCum(live.line, 0, alongM)) as never);
+      remSrc?.setData(lineFC(sliceWithCum(live.line, alongM, live.line.total)) as never);
+    }
+
+    const headingReliable = isHeadingReliable(heading, speed, accuracy);
+    if (headingReliable && heading !== null) {
+      live.bearing = smoothAngle(live.bearing, heading, 0.35);
+    }
+    if (live.follow) {
+      map.easeTo({
+        center: coord,
+        zoom: Math.max(map.getZoom(), 16.2),
+        pitch: 0,
+        bearing: live.bearing,
+        duration: reducedRef.current ? 0 : 650,
+      });
+    }
+
+    rideStoreRef.current?.set({
+      nextStopDistM: nextDist !== null ? round10(nextDist) : null,
+      nextStopName: live.arrived ? null : next ? next.name : null,
+      nextStopKind: live.arrived ? null : next ? next.kind : null,
+      gapAheadM: round10(nextDist !== null ? nextDist : remainingM),
+      limitM: live.limitM,
+      remainingM: round10(remainingM),
+      remainingMin,
+      progress,
+      arrived: live.arrived,
+      toast: null,
+      totalMinutes: Math.round(live.route.minutes),
+      longestGapM: live.route.longestGapM,
+      arrivalClock,
+    });
+
+    const stationary = (speed !== null && speed < 1.0) || now - live.lastMovedAt > 3000;
+    if (now - live.lastHudAt >= 400 || live.arrived) {
+      live.lastHudAt = now;
+      const outside = !(cityListRef.current ?? []).some((c) => insideBbox(coord, c.bbox));
+      setLiveHud({
+        accuracyM: accuracy,
+        follow: live.follow,
+        offRoute,
+        canReplan: offRoute && stationary && !live.arrived,
+        arrived: live.arrived,
+        message: outside ? 'Dhundh covers Delhi and Lucknow for now.' : null,
+      });
+    }
+    // Once stopped off-route for a few seconds, enable "Plan again from here"
+    // even if the browser sends no further fixes while standing still.
+    if (offRoute && !stationary && !live.arrived && live.replanTimer === null) {
+      live.replanTimer = window.setTimeout(() => {
+        const cur = liveEngineRef.current;
+        if (cur !== live) return;
+        live.replanTimer = null;
+        const lf = live.lastFix;
+        if (!lf || live.arrived) return;
+        const pr = projectOnRoute(live.line, lf.pos);
+        if (isOffRoute(pr.distanceM, lf.accuracy)) {
+          setLiveHud((h) => (h ? { ...h, offRoute: true, canReplan: true } : h));
+        }
+      }, 3200);
+    }
+    if (live.arrived) {
+      setRideArrived(true);
+      if (live.watchId !== null) {
+        try {
+          navigator.geolocation.clearWatch(live.watchId);
+        } catch {
+          // already cleared
+        }
+        live.watchId = null;
+      }
+      try {
+        void live.wakeLock?.release?.();
+      } catch {
+        // already released
+      }
+      live.wakeLock = null;
+    }
+  };
+
+  const handleLiveError = (err: GeolocationPositionError) => {
+    const live = liveEngineRef.current;
+    if (!live) return;
+    if (err.code === 1) {
+      if (live.replanTimer !== null) {
+        window.clearTimeout(live.replanTimer);
+        live.replanTimer = null;
+      }
+    if (live.watchId !== null) {
+        try {
+          navigator.geolocation.clearWatch(live.watchId);
+        } catch {
+          // already cleared
+        }
+      }
+      try {
+        void live.wakeLock?.release?.();
+      } catch {
+        // already released
+      }
+      liveEngineRef.current = null;
+      const map = mapRef.current;
+      if (map) {
+        for (const id of Object.values(RIDE_OVERLAY_IDS)) {
+          (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(emptyFC() as never);
+        }
+        setRideOverlayVisible(map, false);
+      }
+      setRideActive(false);
+      setRideKind(null);
+      setRideArrived(false);
+      setLiveHud(null);
+      setLiveStage('error');
+      setLiveMsg('Location permission was refused. Search any two places, or try a demo trip.');
+      if (!isMobileRef.current) setCollapsed(false);
+      setFitNonce((n) => n + 1);
+      return;
+    }
+    setLiveHud((h) =>
+      h
+        ? {
+            ...h,
+            message:
+              err.code === 3 ? 'Location took too long. Still trying…' : 'No location signal yet. Still trying…',
+          }
+        : h,
+    );
+  };
+
+  const startLiveRide = () => {
+    const map = mapRef.current;
+    const p = planRef.current;
+    if (!map || !p) return;
+    if (!('geolocation' in navigator)) {
+      setLiveStage('error');
+      setLiveMsg("This browser can't share a location. Watch the demo ride instead.");
+      return;
+    }
+    const sel = selectRoute(p, gapSelRef.current);
+    if (sel.route.geometry.length < 2) return;
+    const line = buildRideLine(sel.route.geometry);
+    if (line.total <= 0) return;
+
+    if (rideEngineRef.current?.active) endRideRef.current();
+    const stops: RideStop[] = [...sel.route.stopsAlong]
+      .sort((a, b) => a.atM - b.atM)
+      .map((s) => ({ atM: s.atM, name: s.name, kind: s.kind }));
+    const feasibleLimits = p.options.filter((o) => o.feasible).map((o) => o.limitM);
+    const limitM =
+      sel.limitM ?? (sel.isHelp ? 0 : feasibleLimits.length ? Math.min(...feasibleLimits) : sel.route.longestGapM);
+    const selPath = pathForSelection(buildPaths(p), gapSelRef.current);
+    const pathName =
+      (sel.isHelp || sel.isBackup) && selPath ? `Path ${selPath.letter}` : sel.isFastest ? 'Fastest' : 'Dhundh';
+    const eng: LiveEngine = {
+      watchId: null,
+      line,
+      route: sel.route,
+      distanceM: Math.max(1, sel.route.distanceM),
+      limitM,
+      stops,
+      follow: true,
+      bearing: 0,
+      lastFix: null,
+      lastMovedPos: null,
+      lastMovedAt: performance.now(),
+      offRoute: false,
+      arrived: false,
+      lastHudAt: 0,
+      lastLineUpdate: 0,
+      wakeLock: null,
+      replanTimer: null,
+    };
+    liveEngineRef.current = eng;
+    setViewMode('top');
+    viewModeRef.current = 'top';
+    if (isMobileRef.current) setSheet('peek');
+    else setCollapsed(true);
+    addRideOverlayLayers(map);
+    setRideOverlayVisible(map, tabRef.current !== 'blind');
+    setAngledBaseLayers(map, false);
+    setRideKind('live');
+    setRideActive(true);
+    setRideDelivered(false);
+    setRidePaused(false);
+    setRideArrived(false);
+    setRideFollow(true);
+    setRideLabel(`Live ride · ${pathName} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`);
+    setLiveHud({ accuracyM: 0, follow: true, offRoute: false, canReplan: false, arrived: false, message: 'Waiting for your location…' });
+    rideStoreRef.current?.set({
+      nextStopDistM: null,
+      nextStopName: stops[0]?.name ?? null,
+      nextStopKind: stops[0]?.kind ?? null,
+      gapAheadM: round10(sel.route.distanceM),
+      limitM,
+      remainingM: round10(sel.route.distanceM),
+      remainingMin: Math.round(sel.route.minutes),
+      progress: 0,
+      arrived: false,
+      toast: null,
+      totalMinutes: Math.round(sel.route.minutes),
+      longestGapM: sel.route.longestGapM,
+      arrivalClock: formatClock(
+        new Date().getHours() * 60 + new Date().getMinutes() + sel.route.minutes,
+      ),
+    });
+    requestWakeLock(eng);
+    try {
+      eng.watchId = navigator.geolocation.watchPosition(
+        (pos) => handleLivePosition(pos),
+        (err) => handleLiveError(err),
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 },
+      );
+    } catch {
+      setLiveHud((h) => (h ? { ...h, message: "This browser can't share a location." } : h));
+    }
+  };
+
+  const replanFromHere = () => {
+    const live = liveEngineRef.current;
+    const fix = live?.lastFix;
+    if (!fix) return;
+    const coord: LngLat = [roundCoord(fix.pos[0], 5), roundCoord(fix.pos[1], 5)];
+    const list = cityListRef.current ?? [];
+    const inside = list.find((c) => insideBbox(coord, c.bbox));
+    if (!inside) {
+      setLiveMsg('Dhundh covers Delhi and Lucknow for now.');
+      return;
+    }
+    const oldDrop = dropRef.current;
+    endRideRef.current();
+    setRideDelivered(false);
+    setCityId(inside.id);
+    setPickup({ name: 'Current location', coord });
+    if (!oldDrop) {
+      const t = defaultTrip(inside);
+      setDrop(t.drop);
+    }
+    setGapSel('fastest');
+    setError(null);
+    setArmed(null);
+    setGeoMsg('Planned again from where you stopped.');
+    setFitNonce((n) => n + 1);
+  };
 
   const startRide = () => {
     const map = mapRef.current;
@@ -850,6 +1443,8 @@ export default function AppPage() {
     setRideOverlayVisible(map, tabRef.current !== 'blind');
 
     setRideActive(true);
+    setRideKind('sim');
+    setRideDelivered(false);
     setRidePaused(false);
     setRideArrived(false);
     setRideFollow(true);
@@ -875,8 +1470,25 @@ export default function AppPage() {
   };
 
   const recentreRide = () => {
-    const eng = rideEngineRef.current;
+    const live = liveEngineRef.current;
     const map = mapRef.current;
+    if (live && map) {
+      live.follow = true;
+      setRideFollow(true);
+      const fix = live.lastFix;
+      if (fix) {
+        map.easeTo({
+          center: fix.pos,
+          zoom: 16.2,
+          pitch: 0,
+          bearing: live.bearing,
+          duration: reducedRef.current ? 0 : 500,
+        });
+      }
+      setLiveHud((h) => (h ? { ...h, follow: true } : h));
+      return;
+    }
+    const eng = rideEngineRef.current;
     if (!eng || !map) return;
     eng.follow = true;
     setRideFollow(true);
@@ -920,6 +1532,12 @@ export default function AppPage() {
   };
 
   rideDragRef.current = () => {
+    const live = liveEngineRef.current;
+    if (live && live.follow) {
+      live.follow = false;
+      setRideFollow(false);
+      setLiveHud((h) => (h ? { ...h, follow: false } : h));
+    }
     const eng = rideEngineRef.current;
     if (eng && eng.active && eng.follow) {
       eng.follow = false;
@@ -929,7 +1547,8 @@ export default function AppPage() {
 
   // changing the slider, city, pickup or drop mid-ride ends the ride first
   useEffect(() => {
-    if (rideEngineRef.current?.active) endRideRef.current();
+    if (rideEngineRef.current?.active || liveEngineRef.current) endRideRef.current();
+    setRideDelivered(false);
   }, [gapSel, cityId, pickup, drop]);
 
   // ---- map ready, click-to-set, markers, labels ---------------------------
@@ -1002,7 +1621,7 @@ export default function AppPage() {
         fastest: mk(COLORS.mist),
         dhundh: mk(COLORS.sky),
         fastestGap: mk(COLORS.gap),
-        dhundhGap: mk(COLORS.gap),
+        dhundhGap: mk(COLORS.ice),
       };
     }
   }, [mapReady]);
@@ -1097,6 +1716,24 @@ export default function AppPage() {
         if (!f) return;
         const id = String((f.properties as { id?: string } | null)?.id ?? '');
         if (id) selectPlaceRef.current(id);
+      });
+      // clicking a cluster zooms in to show its separate places
+      map.on('click', 'selected-places-cluster', (e) => {
+        const f = e.features?.[0];
+        const clusterId = (f?.properties as { cluster_id?: number } | null)?.cluster_id;
+        if (clusterId === undefined) return;
+        const src = map.getSource(IDS.selectedPlaces) as maplibregl.GeoJSONSource | undefined;
+        src?.getClusterExpansionZoom(clusterId).then((zoom) => {
+          const coords = (f?.geometry as { coordinates?: [number, number] } | undefined)?.coordinates;
+          if (!coords) return;
+          map.easeTo({ center: coords, zoom: Math.min(17, zoom + 0.2), duration: reducedRef.current ? 0 : 400 });
+        }).catch(() => {});
+      });
+      map.on('mouseenter', 'selected-places-cluster', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', 'selected-places-cluster', () => {
+        map.getCanvas().style.cursor = '';
       });
     }
     const sel = selectRoute(plan, gapSel);
@@ -1248,6 +1885,57 @@ export default function AppPage() {
     );
   }, [plan, gapSel, tab, mapReady, rideActive, closedPreview, previewGapGeometry]);
 
+  // keep route and gap labels from overlapping each other
+  const declutterLabels = useCallback(() => {
+    const map = mapRef.current;
+    const fl = labelsRef.current;
+    if (!map || !fl) return;
+    const items: { el: HTMLDivElement; marker: maplibregl.Marker; priority: number }[] = [
+      { ...fl.fastestGap, priority: 6 },
+      { ...fl.dhundhGap, priority: 5 },
+      { ...fl.fastest, priority: 4 },
+      { ...fl.dhundh, priority: 3 },
+      ...[...otherLabelsRef.current.values()].map((v) => ({ ...v, priority: 2 })),
+    ];
+    const placed: { l: number; r: number; t: number; b: number }[] = [];
+    for (const it of items.sort((a, b) => b.priority - a.priority)) {
+      if (it.el.style.display === 'none') continue;
+      const ll = it.marker.getLngLat();
+      if (!ll) continue;
+      const pt = map.project(ll);
+      const w = it.el.offsetWidth || 0;
+      const h = it.el.offsetHeight || 0;
+      const box = { l: pt.x - w / 2 - 4, r: pt.x + w / 2 + 4, t: pt.y - h / 2 - 4, b: pt.y + h / 2 + 4 };
+      const hit = placed.some((p) => !(box.r < p.l || p.r < box.l || box.b < p.t || p.b < box.t));
+      it.el.style.visibility = hit ? 'hidden' : 'visible';
+      if (!hit) placed.push(box);
+    }
+  }, []);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    let raf = 0;
+    const run = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        declutterLabels();
+      });
+    };
+    map.on('move', run);
+    map.on('zoom', run);
+    map.on('resize', run);
+    const t = window.setTimeout(run, 60);
+    run();
+    return () => {
+      window.clearTimeout(t);
+      if (raf) cancelAnimationFrame(raf);
+      map.off('move', run);
+      map.off('zoom', run);
+      map.off('resize', run);
+    };
+  }, [mapReady, plan, gapSel, tab, rideActive, closedPreview, previewGapGeometry, declutterLabels]);
+
   // tab + ride layer visibility
   useEffect(() => {
     const map = mapRef.current;
@@ -1367,7 +2055,14 @@ export default function AppPage() {
 
   // ---- layout: panel width, sheet height, map.resize() ---------------------
   useEffect(() => {
-    const onResize = () => setVh(window.innerHeight);
+    const onResize = () => {
+      setVh(window.innerHeight);
+      setPanelW((w) => {
+        const c = clampPanelWidth(w);
+        if (c !== w) storePanelWidth(c);
+        return c;
+      });
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -1375,15 +2070,69 @@ export default function AppPage() {
   useEffect(() => {
     const el = asideRef.current;
     if (isMobile || collapsed || !el) {
-      setPanelW(collapsed ? 56 : 0);
       return;
     }
-    const measure = () => setPanelW(Math.round(el.getBoundingClientRect().width));
+    const measure = () => {
+      if (panelDragRef.current) return;
+      const w = clampPanelWidth(el.getBoundingClientRect().width);
+      setPanelW((prev) => (prev === w ? prev : w));
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [isMobile, collapsed]);
+
+  const commitPanelWidth = useCallback((raw: number) => {
+    const w = clampPanelWidth(raw);
+    if (asideRef.current) asideRef.current.style.width = `${w}px`;
+    setPanelW(w);
+    storePanelWidth(w);
+  }, []);
+
+  const onPanelPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = asideRef.current;
+    if (!el) return;
+    e.preventDefault();
+    const startW = el.getBoundingClientRect().width;
+    panelDragRef.current = { startX: e.clientX, startW, width: startW, pointerId: e.pointerId };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // capture may not be available
+    }
+    setPanelDragging(true);
+  };
+  const onPanelPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = panelDragRef.current;
+    if (!d) return;
+    const w = clampPanelWidth(d.startW + (e.clientX - d.startX));
+    d.width = w;
+    if (asideRef.current) asideRef.current.style.width = `${w}px`;
+  };
+  const onPanelPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = panelDragRef.current;
+    if (!d) return;
+    panelDragRef.current = null;
+    setPanelDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // pointer capture may already be gone
+    }
+    commitPanelWidth(d.width);
+  };
+  const onPanelKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 64 : 16;
+    let next: number | null = null;
+    if (e.key === 'ArrowLeft') next = panelW - step;
+    else if (e.key === 'ArrowRight') next = panelW + step;
+    else if (e.key === 'Home') next = PANEL_MIN_W;
+    else if (e.key === 'End') next = maxPanelWidth();
+    if (next === null) return;
+    e.preventDefault();
+    commitPanelWidth(next);
+  };
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1407,12 +2156,14 @@ export default function AppPage() {
         const list = cityListRef.current ?? [];
         const inside = list.find((c) => insideBbox(coord, c.bbox));
         if (!inside) {
-          setGeoMsg(
-            "You're outside Delhi and Lucknow. Dhundh covers those two cities for now. Pick a place on the map.",
-          );
+          setGeoMsg('Dhundh covers Delhi and Lucknow for now. Pick a place on the map or search for one.');
           return;
         }
+        const accuracy = Math.round(pos.coords.accuracy);
         const value: FieldValue = { name: labelForCoord(coord, inside.presets), coord };
+        if (accuracy > 150) {
+          setGeoMsg(`Location set (accurate to about ${accuracy} m).`);
+        }
         if (inside.id !== cityId) {
           setCityId(inside.id);
           const t = defaultTrip(inside);
@@ -1432,7 +2183,11 @@ export default function AppPage() {
       (err) => {
         setGeoBusy(false);
         if (err.code === 1) {
-          setGeoMsg('Location is off. Pick a place on the map instead.');
+          setGeoMsg('Location permission was refused. Pick a place on the map or search for one.');
+        } else if (err.code === 2) {
+          setGeoMsg("Couldn't get a location signal. Pick a place on the map or search for one.");
+        } else if (err.code === 3) {
+          setGeoMsg('Location took too long to answer. Pick a place on the map or search for one.');
         } else {
           setGeoMsg("Couldn't get your location. Pick a place instead.");
         }
@@ -1562,7 +2317,10 @@ export default function AppPage() {
           parkingAvailable={parkingAvailable}
           parkingOn={parkingOn && parkingAvailable}
           onParkingOn={onParkingOn}
-          conditionsFeature={healthFeatures.includes('conditions')}
+          conditionsFeature={conditionsFeature}
+          conditions={conditions}
+          fogBandLimits={fogBandLimits}
+          allowLiveFog={mode !== 'demo'}
           plan={plan}
           loading={loading}
           slow={slow}
@@ -1586,11 +2344,14 @@ export default function AppPage() {
       ) : tab === 'rider' ? (
         plan ? (
           <div className="flex flex-col items-center gap-4 py-1">
+            <p className="text-[15px] leading-relaxed text-mist/85">
+              For the rider: which route to take, the briefing to hear before leaving, and the ride.
+            </p>
             <RiderPhone
               plan={plan}
               gapSel={gapSel}
               departureMin={departureMin}
-              ride={{ active: rideActive, store: rideStoreRef.current.store }}
+              ride={{ active: rideActive, store: rideStoreRef.current.store, delivered: rideDelivered, kind: rideKind ?? undefined }}
             />
             <Briefing plan={plan} gapSel={gapSel} rideActive={rideActive} />
             <SendToPhone plan={plan} gapSel={gapSel} pickup={pickup} drop={drop} />
@@ -1624,19 +2385,27 @@ export default function AppPage() {
           onExtraMinutes={setDeliveryExtra}
           pauseBelowM={deliveryPause}
           onPauseBelowM={setDeliveryPause}
+          fogBandLimits={fogBandLimits}
+          onFogBandLimits={setFogBandLimits}
         />
       ) : tab === 'customer' ? (
         plan ? (
           <div className="flex flex-col items-center gap-4 py-1">
+            <p className="text-[15px] leading-relaxed text-mist/85">
+              For the customer: an honest arrival time, and a short reason for any extra minutes.
+            </p>
+            <p className="mono-label text-center text-[10px] text-sky">Preview of what the customer sees</p>
             <CustomerPhone
               plan={plan}
               gapSel={gapSel}
               departureMin={departureMin}
               onDeparture={setDepartureMin}
-              ride={{ active: rideActive, store: rideStoreRef.current.store }}
+              ride={{ active: rideActive, store: rideStoreRef.current.store, delivered: rideDelivered, kind: rideKind ?? undefined }}
+              dropName={drop?.name ?? null}
             />
             <p className="text-center text-[15px] leading-relaxed text-mist/75">
               The customer sees the arrival time for the selected route, and the difference against the fastest route.
+              This is a preview in one browser session, not orders sent between phones.
             </p>
           </div>
         ) : planUnreachable ? (
@@ -1653,6 +2422,23 @@ export default function AppPage() {
       ) : (
         <BlindSpotsPanel city={city} parkingOn={parkingOn && parkingAvailable} />
       )}
+    </>
+  );
+
+  const panelBodyWithTrip = (
+    <>
+      <SharedTripLine
+        pickupName={pickup?.name ?? null}
+        dropName={drop?.name ?? null}
+        plan={plan}
+        gapSel={gapSel}
+        departureMin={departureMin}
+        deliveryExtra={deliveryExtra}
+        rideActive={rideActive}
+        rideKind={rideKind}
+        delivered={rideDelivered}
+      />
+      {panelBody}
     </>
   );
 
@@ -1759,7 +2545,7 @@ export default function AppPage() {
         </div>
         <div>
           <div className="mono-label text-[12px] text-mist/70">Dhundh</div>
-          <div className="mono-num text-[15px] text-gap">{formatGap(selForPeek.route.longestGapM)}</div>
+          <div className="mono-num text-[15px] text-sky">{formatGap(selForPeek.route.longestGapM)}</div>
         </div>
         <div>
           <div className="mono-label text-[12px] text-mist/70">Extra</div>
@@ -1820,6 +2606,14 @@ export default function AppPage() {
   const canStartRide = Boolean(
     plan && selForPeek && selForPeek.route.geometry.length > 1 && !loading && !error,
   );
+  const showChoice =
+    !rideActive &&
+    !(mode === 'live' && liveStage === 'ready') &&
+    (mode === 'choose' || mode === 'live' || (!choiceDismissed && mode !== 'demo'));
+  const closeChoice = () => {
+    dismissChoice();
+    if (mode) navigate('/app', { replace: true });
+  };
   const plannedRideName =
     selForPeek && (selForPeek.isHelp || selForPeek.isBackup) && peekPath
       ? `Path ${peekPath.letter}`
@@ -1855,19 +2649,68 @@ export default function AppPage() {
         </>
       ) : (
         <>
-          <div className="mono-label mb-2 truncate text-[12px] text-mist/75">{plannedRideLabel}</div>
-          <span title={canStartRide ? undefined : 'Plan a trip first'} className="block">
-            <button
-              type="button"
-              onClick={startRide}
-              disabled={!canStartRide}
-              aria-disabled={!canStartRide}
-              className="w-full rounded-xl bg-sky px-4 text-[16px] font-medium text-night transition-colors duration-200 hover:bg-ice focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice disabled:cursor-not-allowed disabled:bg-sky/30 disabled:text-night/60"
-              style={{ minHeight: 48 }}
-            >
-              Start ride
-            </button>
-          </span>
+          <div className="mono-label mono-label mb-2 truncate text-[12px] text-mist/75">{plannedRideLabel}</div>
+          {mode === 'demo' ? (
+            <>
+              <button
+                type="button"
+                onClick={startRide}
+                disabled={!canStartRide}
+                aria-disabled={!canStartRide}
+                title={canStartRide ? undefined : 'Plan a trip first'}
+                className="w-full rounded-xl bg-sky px-4 text-[16px] font-medium text-night transition-colors duration-200 hover:bg-ice focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice disabled:cursor-not-allowed disabled:bg-sky/30 disabled:text-night/60"
+                style={{ minHeight: 48 }}
+              >
+                Watch demo ride
+              </button>
+              <p className="mt-1.5 text-[11px] leading-snug text-mist/65">
+                Simulated ride in Lucknow. No location needed.
+              </p>
+              <button
+                type="button"
+                onClick={startLiveRide}
+                disabled={!canStartRide}
+                aria-disabled={!canStartRide}
+                title={canStartRide ? undefined : 'Plan a trip first'}
+                className="mt-2 w-full rounded-xl border border-sky/60 px-4 text-[15px] font-medium text-sky transition-colors duration-200 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky disabled:cursor-not-allowed disabled:border-white/15 disabled:text-mist/45"
+                style={{ minHeight: 48 }}
+              >
+                Start live ride
+              </button>
+              <p className="mt-1.5 text-[11px] leading-snug text-mist/65">
+                Uses your location while you ride. It stays in this browser.
+              </p>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={startLiveRide}
+                disabled={!canStartRide}
+                aria-disabled={!canStartRide}
+                title={canStartRide ? undefined : 'Plan a trip first'}
+                className="w-full rounded-xl bg-sky px-4 text-[16px] font-medium text-night transition-colors duration-200 hover:bg-ice focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice disabled:cursor-not-allowed disabled:bg-sky/30 disabled:text-night/60"
+                style={{ minHeight: 48 }}
+              >
+                Start live ride
+              </button>
+              <p className="mt-1.5 text-[11px] leading-snug text-mist/65">
+                Uses your location while you ride. It stays in this browser.
+              </p>
+              <button
+                type="button"
+                onClick={startRide}
+                disabled={!canStartRide}
+                aria-disabled={!canStartRide}
+                title={canStartRide ? undefined : 'Plan a trip first'}
+                className="mt-2 w-full rounded-xl border border-sky/60 px-4 text-[15px] font-medium text-sky transition-colors duration-200 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky disabled:cursor-not-allowed disabled:border-white/15 disabled:text-mist/45"
+                style={{ minHeight: 48 }}
+              >
+                Watch demo ride
+              </button>
+              <p className="mt-1.5 text-[11px] leading-snug text-mist/65">Simulated ride on this route.</p>
+            </>
+          )}
         </>
       )}
     </div>
@@ -1881,9 +2724,8 @@ export default function AppPage() {
         <aside
           ref={asideRef}
           aria-label="Dhundh controls"
-          className={`relative z-30 flex h-full shrink-0 flex-col border-r border-white/8 bg-night/90 backdrop-blur-sm ${
-            collapsed ? 'w-[56px]' : 'w-[380px] xl:w-[clamp(400px,30vw,480px)]'
-          }`}
+          className="relative z-30 flex h-full shrink-0 flex-col border-r border-white/8 bg-night/90 backdrop-blur-sm"
+          style={{ width: collapsed ? 56 : panelW }}
         >
           {collapsed ? (
             <div className="flex h-full flex-col items-center gap-2 py-4">
@@ -1932,11 +2774,32 @@ export default function AppPage() {
               </header>
               {cityList && cityList.length > 0 && <div className="px-6 pb-2.5">{cityPicker}</div>}
               <div className="px-6 pb-3">{tabsBar}</div>
-              <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
-                {panelBody}
+              <div role="tabpanel" className="panel-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
+                {panelBodyWithTrip}
               </div>
               {tab === 'planner' && startFooter('panel')}
             </div>
+          )}
+          {!collapsed && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize panel"
+              aria-valuenow={panelW}
+              aria-valuemin={PANEL_MIN_W}
+              aria-valuemax={maxPanelWidth()}
+              aria-valuetext={`${panelW} pixels`}
+              tabIndex={0}
+              data-dragging={panelDragging ? 'true' : undefined}
+              title="Drag to resize · double-click to reset · arrow keys also work"
+              onPointerDown={onPanelPointerDown}
+              onPointerMove={onPanelPointerMove}
+              onPointerUp={onPanelPointerUp}
+              onPointerCancel={onPanelPointerUp}
+              onDoubleClick={() => commitPanelWidth(PANEL_DEFAULT_W)}
+              onKeyDown={onPanelKeyDown}
+              className="panel-resize-handle absolute inset-y-0 -right-2 z-40 w-4"
+            />
           )}
         </aside>
       )}
@@ -1944,15 +2807,114 @@ export default function AppPage() {
       {/* map + stop-definition note */}
       <div className="relative flex h-full min-w-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1">
-          <MapView
-            className="absolute inset-0"
-            center={city ? [city.center.lon, city.center.lat] : [77.095, 28.64]}
-            zoom={12.4}
-            interactive
-            sky
-            onReady={handleMapReady}
-            ariaLabel={`Map of ${city?.name ?? 'the city'} showing the fastest route and Dhundh's route`}
-          />
+          <ErrorBoundary
+            fallback={
+              <div className="grid-night absolute inset-0 bg-night" aria-hidden="true" />
+            }
+          >
+            <MapView
+              className="absolute inset-0"
+              center={city ? [city.center.lon, city.center.lat] : [77.095, 28.64]}
+              zoom={12.4}
+              interactive
+              sky
+              onReady={handleMapReady}
+              onPainted={() => setMapPainted(true)}
+              onFail={() => setMapFailed(true)}
+              ariaLabel={`Map of ${city?.name ?? 'the city'} showing the fastest route and Dhundh's route`}
+            />
+          </ErrorBoundary>
+          {mapFailed && (
+            <p
+              role="status"
+              className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-white/10 bg-night/80 px-3 py-1.5 text-[13px] text-mist/80"
+            >
+              The map can&rsquo;t be shown in this browser. Planning still works.
+            </p>
+          )}
+          {/* persistent mode badge: a simulated ride is never shown as live */}
+          {(rideKind === 'sim' || (mode === 'demo' && !rideActive)) && (
+            <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-white/15 bg-night/85 px-2.5 py-1">
+              <span className="mono-label text-[10px] text-mist/85">Simulated ride</span>
+            </div>
+          )}
+          {rideKind === 'live' && (
+            <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-sky/50 bg-night/85 px-2.5 py-1">
+              <span className="mono-label text-[10px] text-sky">Live ride</span>
+            </div>
+          )}
+
+          {/* demo / live choice: small, dismissable, never blocks the planner */}
+          {showChoice && (
+            <div className="absolute left-3 right-3 top-24 z-30 sm:bottom-4 sm:left-4 sm:right-auto sm:top-auto sm:w-[340px]">
+              <div className="holo relative rounded-xl p-4">
+                <button
+                  type="button"
+                  aria-label="Dismiss the try panel"
+                  onClick={closeChoice}
+                  className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-lg text-[18px] text-mist/70 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+                <div className="mono-label text-[10px] text-sky">Try Dhundh</div>
+                <h2 className="mt-1 pr-6 text-[17px] font-medium leading-snug text-frost">
+                  See a ride, or use your own location
+                </h2>
+                <button
+                  type="button"
+                  onClick={goDemo}
+                  className="mt-3 w-full rounded-xl bg-sky px-4 text-[15px] font-medium text-night transition-colors duration-200 hover:bg-ice focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice"
+                  style={{ minHeight: 48 }}
+                >
+                  Try a demo trip
+                </button>
+                <p className="mt-1.5 text-[13px] leading-snug text-mist/75">
+                  See a simulated ride in Lucknow. No location needed.
+                </p>
+                <button
+                  type="button"
+                  onClick={liveLocate}
+                  disabled={liveStage === 'locating' || geoBusy}
+                  className="mt-3 w-full rounded-xl border border-sky/60 px-4 text-[15px] font-medium text-sky transition-colors duration-200 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky disabled:opacity-60"
+                  style={{ minHeight: 48 }}
+                >
+                  {liveStage === 'locating' ? 'Finding your location…' : 'Try it live'}
+                </button>
+                <p className="mt-1.5 text-[13px] leading-snug text-mist/75">
+                  Use your own location in Delhi or Lucknow.
+                </p>
+                <p className="mt-2 text-[11px] leading-snug text-mist/60">
+                  Try it live asks your browser for your location once, to set your pickup. It stays in this browser.
+                </p>
+                {(liveStage === 'outside' || liveStage === 'error') && liveMsg && (
+                  <div role="alert" className="mt-2.5 rounded-lg border border-ember/40 bg-ember/10 px-2.5 py-2 text-[13px] leading-snug text-frost">
+                    <p>{liveMsg}</p>
+                    {liveStage === 'outside' && (
+                      <p className="mt-1 text-[12px] text-mist/80">You can still search any two places.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!rideActive && liveMsg && (liveStage === 'error' || liveStage === 'outside') && !showChoice && (
+            <div
+              role="alert"
+              className="absolute left-3 right-3 top-20 z-30 mx-auto max-w-md rounded-xl border border-ember/40 bg-night/95 p-3 text-[13px] leading-snug text-frost shadow-[0_18px_50px_-18px_rgba(0,0,0,0.8)]"
+            >
+              <p>{liveMsg}</p>
+              <button
+                type="button"
+                onClick={goDemo}
+                className="mt-2 rounded-lg bg-sky px-3 text-[13px] font-medium text-night hover:bg-ice focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice"
+                style={{ minHeight: 40 }}
+              >
+                Try a demo trip
+              </button>
+            </div>
+          )}
+
           {selectedPlace && cardPos && tab !== 'blind' && !rideActive && (
             <div
               className="pointer-events-none absolute z-30"
@@ -1968,22 +2930,37 @@ export default function AppPage() {
               />
             </div>
           )}
-          <FogCanvas
-            tone="dark"
-            snow={fogOn && !isBlind}
-            density={fogDensity}
-            getStops={getFogStops}
-            thin={thin}
-            amber={fogOn}
-            className="pointer-events-none absolute inset-0 z-10"
-          />
+          {mapPainted && (
+            <ErrorBoundary fallback={null}>
+              <FogCanvas
+                tone="dark"
+                snow={fogOn && !isBlind}
+                density={fogDensity}
+                getStops={getFogStops}
+                thin={thin}
+                amber={fogOn}
+                className="pointer-events-none absolute inset-0 z-10"
+              />
+            </ErrorBoundary>
+          )}
           {!isBlind && (
             <div
               className={`pointer-events-none absolute inset-x-0 z-20 flex flex-col items-end gap-2 p-3 md:items-center md:top-0 ${
                 isMobile && !rideActive ? 'top-28' : 'top-0'
               }`}
             >
-              {rideActive && (
+              {rideActive && rideKind === 'live' && liveHud && (
+                <div className="pointer-events-auto w-full md:w-[min(560px,100%)]">
+                  <LiveHud
+                    store={rideStoreRef.current.store}
+                    live={liveHud}
+                    onRecentre={recentreRide}
+                    onEnd={endRide}
+                    onReplan={replanFromHere}
+                  />
+                </div>
+              )}
+              {rideActive && rideKind !== 'live' && (
                 <div className="pointer-events-auto w-full md:w-[min(560px,100%)]">
                   <RideHud
                     store={rideStoreRef.current.store}
@@ -2092,7 +3069,7 @@ export default function AppPage() {
                 {cityList && cityList.length > 0 && <div className="px-4 pb-2">{cityPicker}</div>}
                 <div className="px-4 pb-3">{tabsBar}</div>
                 <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
-                  {panelBody}
+                  {panelBodyWithTrip}
                 </div>
                 {tab === 'planner' && startFooter('sheet')}
               </>

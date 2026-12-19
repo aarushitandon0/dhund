@@ -3,8 +3,8 @@
 Base URL: `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
 HTTP API (payload format 2.0). Responses are JSON with `Content-Type: application/json`.
 CORS headers are added by API Gateway (origins `http://localhost:5173`, `http://127.0.0.1:5173`,
-`https://main.d31dwdzob9jme5.amplifyapp.com` and the `ExtraOrigin` stack parameter, default
-`http://localhost:4173`; methods `GET, POST, OPTIONS`;
+`https://main.d31dwdzob9jme5.amplifyapp.com`, `https://dhundh.d31dwdzob9jme5.amplifyapp.com` and the
+`ExtraOrigin` stack parameter, default `http://localhost:4173`; methods `GET, POST, OPTIONS`;
 header `content-type`; preflight cache 600 s). `OPTIONS` on any path returns `204` with an empty
 body; the `access-control-*` headers on it and on every response come from API Gateway.
 The default stage is throttled to 5 requests per second, burst 10. No API key is needed.

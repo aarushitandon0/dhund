@@ -3,6 +3,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import * as maplibregl from 'maplibre-gl';
 import MapView from '../../components/MapView';
+import ErrorBoundary from '../../components/ErrorBoundary';
 import RouteLegend from '../../components/RouteLegend';
 import { formatSharePercent } from '../../data/api';
 import {
@@ -668,16 +669,18 @@ export function BlindSpotPanel({ active }: { active: boolean }) {
   return (
     <div ref={containerRef} className="absolute inset-0 bg-night" aria-hidden={!active}>
       {mounted && (
-        <MapView
-          className="absolute inset-0"
-          center={getDelhiCityCenter()}
-          zoom={11.0}
-          interactive={false}
-          minimal
-          sky={false}
-          onReady={handleReady}
-          ariaLabel="Map of Delhi roads coloured by distance to the nearest mapped place to stop"
-        />
+        <ErrorBoundary fallback={<div className="grid-night absolute inset-0 bg-night" aria-hidden="true" />}>
+          <MapView
+            className="absolute inset-0"
+            center={getDelhiCityCenter()}
+            zoom={11.0}
+            interactive={false}
+            minimal
+            sky={false}
+            onReady={handleReady}
+            ariaLabel="Map of Delhi roads coloured by distance to the nearest mapped place to stop"
+          />
+        </ErrorBoundary>
       )}
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_top,rgba(11,18,32,0.82),transparent_55%)]" />
 

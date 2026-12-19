@@ -14,7 +14,7 @@ const FETCH_TIMEOUT_MS = 4000;
 const conditionsCache = new Map<string, Promise<WireConditions | null>>();
 const airCache = new Map<string, Promise<AirQuality | null>>();
 
-function loadConditions(cityId: string): Promise<WireConditions | null> {
+export function loadConditions(cityId: string): Promise<WireConditions | null> {
   let p = conditionsCache.get(cityId);
   if (!p) {
     p = getConditions(cityId, FETCH_TIMEOUT_MS).catch(() => null);

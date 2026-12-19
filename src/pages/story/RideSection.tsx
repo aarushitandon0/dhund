@@ -3,6 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import MapView from '../../components/MapView';
+import ErrorBoundary from '../../components/ErrorBoundary';
 import FogCanvas, { type FogStop } from '../../components/FogCanvas';
 import { MapCredit } from '../../components/MapChrome';
 import RouteLegend from '../../components/RouteLegend';
@@ -556,33 +557,37 @@ export default function RideSection() {
     >
       <div ref={stickyRef} className="sticky top-0 h-[100svh] overflow-hidden bg-night">
         {mapInView && plan && (
-          <MapView
-            className="absolute inset-0"
-            center={getStoryCityCenter()}
-            zoom={13.2}
-            pitch={reduced ? 0 : PITCH}
-            bearing={reduced ? 0 : BEARING}
-            interactive={false}
-            sky
-            onReady={handleMapReady}
-            ariaLabel="Dark map of Lucknow tilted over the route"
-          />
+          <ErrorBoundary fallback={<div className="absolute inset-0 bg-night" aria-hidden="true" />}>
+            <MapView
+              className="absolute inset-0"
+              center={getStoryCityCenter()}
+              zoom={13.2}
+              pitch={reduced ? 0 : PITCH}
+              bearing={reduced ? 0 : BEARING}
+              interactive={false}
+              sky
+              onReady={handleMapReady}
+              ariaLabel="Dark map of Lucknow tilted over the route"
+            />
+          </ErrorBoundary>
         )}
 
         {/* dim the base map a little more so the routes stand out */}
         <div className="pointer-events-none absolute inset-0 z-[5] bg-[rgba(11,18,32,0.42)]" aria-hidden="true" />
 
         {/* heavy fog that thins in small circles around stops on Dhundh's route */}
-        <FogCanvas
-          className="z-10"
-          tone="dark"
-          snow
-          density={1}
-          getStops={getFogStops}
-          thin={0}
-          amber
-          liveRef={liveFogRef}
-        />
+        <ErrorBoundary fallback={null}>
+          <FogCanvas
+            className="z-10"
+            tone="dark"
+            snow
+            density={1}
+            getStops={getFogStops}
+            thin={0}
+            amber
+            liveRef={liveFogRef}
+          />
+        </ErrorBoundary>
 
         {/* vignette so the card and labels stay readable */}
         <div

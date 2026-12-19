@@ -1,8 +1,40 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LogoMark } from './Logo';
-import { scrollToTarget } from '../lib/scroll';
+import { goToHowItWorks } from '../lib/scroll';
 
 export default function PillNav() {
+  const [storyEnded, setStoryEnded] = useState(false);
+
+  // Quiet outline while the visitor is in the scroll story; solid once the
+  // story ends. The "Try it" button stays visible at all times.
+  useEffect(() => {
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      const end = document.getElementById('story-end');
+      if (end) {
+        const top = end.getBoundingClientRect().top;
+        setStoryEnded(top <= window.innerHeight * 0.72);
+      } else {
+        setStoryEnded(false);
+      }
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+    check();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    const timer = window.setInterval(check, 600);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      window.clearInterval(timer);
+    };
+  }, []);
+
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center px-4 pt-4 sm:pt-5">
       <nav
@@ -21,14 +53,19 @@ export default function PillNav() {
         <span className="mx-1 hidden h-4 w-px bg-white/15 sm:block" aria-hidden="true" />
         <button
           type="button"
-          onClick={() => scrollToTarget('#how-it-works', { offset: -24 })}
+          onClick={goToHowItWorks}
           className="whitespace-nowrap rounded-full px-2.5 py-2 text-[0.78rem] text-mist transition-colors duration-200 hover:bg-white/8 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky sm:px-3.5 sm:text-[0.84rem]"
         >
           How it works
         </button>
         <Link
-          to="/app"
-          className="ml-0.5 inline-flex items-center gap-1.5 rounded-full bg-sky px-4 py-2 text-[0.84rem] font-medium text-night transition-[transform,background-color] duration-300 ease-[var(--ease-expo)] hover:bg-ice active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice"
+          to="/app?mode=choose"
+          data-solid={storyEnded ? 'true' : 'false'}
+          className={`ml-0.5 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[0.84rem] font-medium transition-[transform,background-color,color,border-color] duration-300 ease-[var(--ease-expo)] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ice ${
+            storyEnded
+              ? 'border border-transparent bg-sky text-night hover:bg-ice'
+              : 'border border-sky/70 bg-transparent text-sky hover:bg-sky/10'
+          }`}
         >
           Try it
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">

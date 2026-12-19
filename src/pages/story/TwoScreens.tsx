@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import FogCanvas from '../../components/FogCanvas';
+import ErrorBoundary from '../../components/ErrorBoundary';
 import { PhoneFrame } from '../app/PhoneViews';
 import {
   formatClock,
@@ -453,7 +454,9 @@ export default function TwoScreens() {
       aria-label="Two screens"
       className="grid-night relative overflow-hidden bg-night px-5 py-24 text-frost sm:px-8 sm:py-32"
     >
-      <FogCanvas tone="dark" density={0.4} snow />
+      <ErrorBoundary fallback={null}>
+        <FogCanvas tone="dark" density={0.4} snow />
+      </ErrorBoundary>
 
       <div className="relative z-10 mx-auto max-w-6xl">
         <div className="reveal-up max-w-3xl" data-shown={shown}>

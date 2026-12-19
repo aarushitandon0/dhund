@@ -11,7 +11,7 @@
   --color-ember: #ffb547;
   --color-gap: #e86a6a;
 
-  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: 'Geist Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -563,6 +563,77 @@ button {
   font-size: 10.5px;
   fill: var(--ice);
   text-transform: uppercase;
+}
+
+/* The round scroll badge sits in the normal flow under the hero text. When
+   the window is short (or zoomed in) it shrinks, and disappears when there
+   is no room left, so it never covers the paragraph. */
+.opening-cue-wrap {
+  transition: transform 0.2s ease-out;
+}
+
+@media (max-height: 660px) {
+  .opening-cue-wrap {
+    transform: scale(0.76);
+    transform-origin: 50% 100%;
+  }
+}
+
+@media (max-height: 540px) {
+  .opening-cue-wrap {
+    display: none;
+  }
+}
+
+/* Resizable left panel: its content reflows when the panel is narrow. */
+.panel-scroll {
+  container-type: inline-size;
+}
+
+@container (max-width: 348px) {
+  .result-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .result-grid > div {
+    border-left-width: 0;
+    padding-left: 0;
+  }
+  .result-grid > div + div {
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    margin-top: 0.875rem;
+    padding-top: 0.875rem;
+  }
+  .result-grid > div:first-child {
+    margin-top: 0;
+    border-top-width: 0;
+    padding-top: 0;
+  }
+}
+
+.panel-resize-handle {
+  touch-action: none;
+  cursor: col-resize;
+}
+
+.panel-resize-handle::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.panel-resize-handle:hover::after,
+.panel-resize-handle:focus-visible::after,
+.panel-resize-handle[data-dragging='true']::after {
+  background: rgba(124, 196, 240, 0.7);
+}
+
+.panel-resize-handle:focus-visible {
+  outline: none;
 }
 
 /* ------------------------------------------------------------------ */

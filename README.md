@@ -7,7 +7,7 @@
 When a rider can't see the road, the question isn't "what's the fastest way?"<br>
 It's "**if I have to stop, where?**"
 
-[**Try it live**](https://main.d31dwdzob9jme5.amplifyapp.com) · [▶ Watch the demo](VIDEO_URL_PLACEHOLDER) · [Why it matters](#why-this-matters) · [Results](#results) · [See the app](#see-the-app) · [How it works](#how-it-works) · [AWS](#built-on-aws) · [Run it](#run-it)
+[**Try a demo trip**](https://dhundh.d31dwdzob9jme5.amplifyapp.com/app?mode=demo) · [Try it live](https://dhundh.d31dwdzob9jme5.amplifyapp.com/app?mode=live) · [▶ Watch the demo](VIDEO_URL_PLACEHOLDER) · [Why it matters](#why-this-matters) · [Results](#results) · [See the app](#see-the-app) · [How it works](#how-it-works) · [AWS](#built-on-aws) · [Run it](#run-it)
 
 ![Dhundh landing page](docs/screens/3g/01-landing-1920.png)
 
@@ -17,7 +17,7 @@ Dhundh (Hindi for *fog*) plans a delivery route **before** the ride, so the ride
 
 It has its own routing engine, covers **all of Delhi and Lucknow**, and is built on AWS Lambda.
 
-**Live now:** the website is at [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com) and the API is at `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
+**Live now:** the website is at [dhundh.d31dwdzob9jme5.amplifyapp.com](https://dhundh.d31dwdzob9jme5.amplifyapp.com) and [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com), and the API is at `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
 
 ![Dhundh planner. The fastest route has a 2.8 km stretch with no mapped place to stop, in red. Dhundh's route is in blue.](docs/screens/3g/02-planner-lucknow-1920.png)
 
@@ -137,6 +137,30 @@ One rider reports a place closed, and the next plan leaves it out for three hour
 
 ![The route changes after a place is reported closed](docs/screens/3g/03-report-closed-1920.png)
 
+### Search any place in the city
+
+Pickup and drop are one search box over **37,726 named places from OpenStreetMap** in Delhi and Lucknow (34,947 in Delhi, 2,779 in Lucknow). It loads only when a search box is first used, works in English or Hindi, tolerates small spelling mistakes, shows the place type and locality so two same-name places can be told apart, and keeps the presets as suggestions when the box is empty. The index is built by `backend/scripts/build_place_index.py` and served as compressed static files under `public/data/places/`. Place data © OpenStreetMap contributors, ODbL. If a place is not found, Dhundh says so and offers **Set on map**; a place more than 300 m from a mapped road is refused in plain words.
+
+### Match today's fog, or preview a level
+
+**Match today's fog** reads the latest airport visibility from `/conditions` and sets the longest-gap limit using the IMD band names. **Preview, not live** lets anyone see the route change for each band on a clear day. The limits are Dhundh's suggested defaults, not an official standard, and the delivery company can edit them per band in **For apps**. Visibility is measured at the airport, not on each road, and never means a route has better visibility or less fog.
+
+| Band (IMD name) | Visibility | Suggested limit |
+|---|---|---|
+| Very dense fog | 0–50 m | 1 km, and hold new orders suggested |
+| Dense fog | 51–200 m | 1 km |
+| Moderate fog | 201–500 m | 1.5 km |
+| Shallow fog | 501–1000 m | 2 km |
+| Over 1000 m | over 1000 m | no limit suggested |
+
+If a suggested limit cannot be met on the trip, Dhundh picks the closest one that can and says so. A missing reading, or one more than 2 hours old, never sets a limit. Demo mode keeps its fixed trip numbers and never uses live weather.
+
+### Try a demo trip, or ride live
+
+**Try a demo trip** opens `/app?mode=demo`, loads Hazratganj to Mahanagar in Lucknow, plans it on the real API, and plays the simulated ride when you press **Watch demo ride**. It is labelled **Simulated ride** throughout and needs no location. **Try it live** (`/app?mode=live`) asks for location only after you tap it, uses your position as the pickup, lets you search for a drop, and offers **Start live ride**. Follow mode shows an accuracy circle, rotates to the direction of travel when it is reliable, shows covered and remaining route, remaining distance and arrival time, and the next mapped place ahead as quiet map information. Dragging the map pauses following and shows Re-centre. Leaving the route shows one quiet line and **Plan again from here** once you have stopped; nothing re-plans by surprise. **End ride** stops location tracking completely. Ride positions stay in the browser and are never stored or sent.
+
+**Known limit:** browsers stop location updates when the screen is locked, so this is not turn-by-turn navigation and does not guide a rider street by street. No real ride was tested; follow mode was tested with simulated positions.
+
 ### For the rider: hear it, take it along, preview it
 
 | The plan, read aloud in Hindi or English | Sent to a phone by QR code |
@@ -209,11 +233,24 @@ flowchart LR
 
 Once a city is loaded, planning took a median of about 2 seconds on a laptop, and under 5 at worst. The router uses **only the Python standard library**.
 
+**Trip-length measurement.** Warm local `/plan` times (median of runs, plus the first call in a fresh process) for trips of about 5, 8, 12 and 20 km straight line:
+
+| Straight line | Delhi warm (cold) | Lucknow warm (cold) |
+|---|---|---|
+| 5 km | 5.7 s (7.7 s) | 1.8 s (2.1 s) |
+| 8 km | 8.6 s (8.6 s) | 5.8 s (4.7 s) |
+| 12 km | 12.7 s (12.6 s) | 6.8 s (6.0 s) |
+| 20 km | 13.3 s (13.2 s) | 9.9 s (10.3 s) |
+
+Cloud-equivalent times use the median live/local ratio measured on the same trips (about 1.3×). At 12 km the slowest measured trip is about 16.5 s cloud-equivalent, above 12 s, so the 8 km limit was kept. Beyond it the app shows the plain message before calling the API.
+
+**Interface notes.** The left panel in `/app` can be resized by dragging its right edge (mouse or touch), with left/right arrow keys when focused, and double-click resets it; the width is remembered in this browser. The map shows a small **Loading map…** state, the fog starts only after the first map frame, hidden or off-screen canvases pause, and the fog lowers its resolution and frame rate when frames are slow. If WebGL is missing or the map fails, the landing page still reads and `/app` still plans and shows all numbers with a short message. Geist Sans and Geist Mono are the fonts actually rendered.
+
 ### How we checked it
 
 | Check | Result |
 |---|---|
-| Backend test suite | **131 tests pass** |
+| Backend test suite | **133 tests pass** |
 | Closed-place search against an independent search | 4,000 random graphs, **0 disagreements** |
 | Closed-place search against brute force | 600 random graphs at 4 limits each, **0 mismatches** |
 | Closing every place on two backup routes, one at a time | 23 closures, **the limit never broke** |
@@ -229,7 +266,7 @@ The underlying problem is known in research as a shortest path with a weight lim
 - **Limits tried:** 3, 2.5, 2, 1.5, 1.2, 1 and 0.8 km. Once one can't be met, smaller ones are marked infeasible.
 - **Search area:** 2 km each side of the direct line, then 4 km. "Infeasible" describes the mapped data in that area.
 - **Time budgets:** 12 s for the limits, 3 s for more-help routes, 6 s for backup routes. If time runs out, the response is marked `partial`.
-- **Trip length:** up to 8 km in a straight line.
+- **Trip length:** up to 8 km in a straight line. With full-city search, longer trips are refused before the API is called with a plain message: "This trip is longer than Dhundh plans for now (8 km)." Measured warm local times for 5, 8, 12 and 20 km trips in both cities did not keep the cloud-equivalent time under 12 s beyond 8 km, so the limit stayed at 8 km.
 - **More-help routes** are kept only if they are at most 8 minutes slower and have more places than every route that is as quick or quicker.
 - **Separate spots:** places within 200 m of each other along the road count as one, so a cluster of pharmacies doesn't look like help all along the way.
 - **Fleet rule:** a route qualifies if it fits the extra minutes and has at least as many spots as the fastest. The one with the shortest longest stretch wins.
@@ -425,6 +462,7 @@ backend/template.yaml  AWS SAM template for the cloud
 template.yaml          AWS SAM template for your laptop
 src/                   React, TypeScript and MapLibre website
 scripts/               one-command demo start
+public/data/places/    compressed OpenStreetMap place search index (Delhi, Lucknow)
 docs/                  guides and screenshots
 ```
 
@@ -443,7 +481,7 @@ Every Dhundh number on this page comes from this project's own tests and data fi
 ## Credits
 
 - **AI tools:** Claude Code (through Fireworks Nexus) for coding, and Claude for planning and review.
-- **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. See [`LICENSE-DATA.md`](backend/data/LICENSE-DATA.md). Map tiles by OpenFreeMap.
+- **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. See [`LICENSE-DATA.md`](backend/data/LICENSE-DATA.md). Map tiles by OpenFreeMap. The place search index (`public/data/places/`) is also from OpenStreetMap, ODbL, built by `backend/scripts/build_place_index.py`.
 - **Visibility:** airport METAR reports from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/).
 - **Air quality:** CAMS via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api), CC BY 4.0, non-commercial use.
 - **Third-party code:** see [`NOTICE.md`](NOTICE.md). **Licence:** MIT, see [`LICENSE`](LICENSE).

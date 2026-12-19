@@ -225,9 +225,10 @@ export type ApiErrorCode =
   | 'unknown';
 
 const FALLBACK_MESSAGE: Record<ApiErrorCode, string> = {
-  too_far: 'Dhundh plans delivery trips up to 8 km.',
+  too_far: 'This trip is longer than Dhundh plans for now.',
   outside_area: 'That point is outside the city. Pick a place inside the city.',
-  no_road_nearby: 'There is no mapped road within 300 m of that point. Pick a point closer to a road.',
+  no_road_nearby:
+    'This place is more than 300 m from a mapped road, so Dhundh can\'t plan from it. Pick another place or set it on the map.',
   invalid_request: 'Something in that request was not valid. Pick the places again.',
   unknown_city: 'Dhundh does not cover that city yet.',
   no_route: 'No mapped road route connects those two points. Try a different pair of places.',

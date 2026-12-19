@@ -1,5 +1,5 @@
 import type { LngLat } from '../data/dhundh';
-import { haversine, offsetPoint } from './geo';
+import { haversine, offsetPoint } from './geo.ts';
 
 /** A route geometry with cumulative distance per vertex, built once per ride. */
 export interface RideLine {
@@ -122,6 +122,96 @@ export function headlightCone(
 /** Distances in the HUD are rounded to 10 m. */
 export function round10(m: number): number {
   return Math.max(0, Math.round(m / 10) * 10);
+}
+
+export interface RouteProjection {
+  /** Distance along the route to the nearest point, in metres. */
+  alongM: number;
+  /** Straight-line distance from the position to the route, in metres. */
+  distanceM: number;
+  /** The nearest point on the route. */
+  point: LngLat;
+}
+
+/**
+ * Nearest point on a route polyline to a position (local flat projection).
+ * Used by live follow mode to split the route into covered and remaining.
+ */
+export function projectOnRoute(line: RideLine, pos: LngLat): RouteProjection {
+  const { coords, cum } = line;
+  if (coords.length === 0) return { alongM: 0, distanceM: Infinity, point: pos };
+  if (coords.length === 1) {
+    return { alongM: 0, distanceM: haversine(pos, coords[0]), point: coords[0] };
+  }
+  const lat0 = (pos[1] * Math.PI) / 180;
+  const kx = 111320 * Math.cos(lat0);
+  const ky = 110540;
+  const px = pos[0] * kx;
+  const py = pos[1] * ky;
+  let best: RouteProjection = { alongM: 0, distanceM: Infinity, point: coords[0] };
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i];
+    const b = coords[i + 1];
+    const ax = a[0] * kx;
+    const ay = a[1] * ky;
+    const bx = b[0] * kx;
+    const by = b[1] * ky;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const seg2 = dx * dx + dy * dy;
+    let t = seg2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / seg2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const qx = ax + dx * t;
+    const qy = ay + dy * t;
+    const dist = Math.hypot(px - qx, py - qy);
+    if (dist < best.distanceM) {
+      const segLen = cum[i + 1] - cum[i];
+      best = {
+        alongM: cum[i] + segLen * t,
+        distanceM: dist,
+        point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+      };
+    }
+  }
+  return best;
+}
+
+/**
+ * Is a rider off the planned route? A poor-accuracy fix is never treated as
+ * proof of being off-route; the threshold grows with the reported accuracy.
+ */
+export function isOffRoute(distanceM: number, accuracyM: number): boolean {
+  if (!Number.isFinite(distanceM) || !Number.isFinite(accuracyM)) return false;
+  if (accuracyM > 120) return false;
+  const threshold = Math.max(45, Math.min(accuracyM, 90) * 1.2 + 20);
+  return distanceM > threshold;
+}
+
+/** A heading is reliable enough to rotate the map only when moving with a good fix. */
+export function isHeadingReliable(
+  heading: number | null | undefined,
+  speedMps: number | null | undefined,
+  accuracyM: number,
+): boolean {
+  return (
+    typeof heading === 'number' &&
+    Number.isFinite(heading) &&
+    typeof speedMps === 'number' &&
+    Number.isFinite(speedMps) &&
+    speedMps >= 1.5 &&
+    accuracyM <= 100
+  );
+}
+
+/** Closed polygon around a point for the live accuracy circle. */
+export function accuracyCircle(center: LngLat, radiusM: number, steps = 48): LngLat[] {
+  const r = Math.max(1, radiusM);
+  const pts: LngLat[] = [];
+  for (let i = 0; i < steps; i++) {
+    pts.push(offsetPoint(center, r, (360 * i) / steps));
+  }
+  pts.push(pts[0]);
+  return pts;
 }
 
 /** Plain-words stop kind for the HUD. */

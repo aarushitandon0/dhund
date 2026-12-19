@@ -158,12 +158,12 @@ export default function PathList({
                   </span>
                 )}
               </div>
-              <div className="mono-num mt-1 text-[13px] text-gap">
+              <div className={`mono-num mt-1 text-[13px] ${p.isFastest ? 'text-gap' : 'text-sky'}`}>
                 Longest gap {formatGap(p.longestGapM)}
                 {selected && previewGapM !== null ? ` · ${formatGap(previewGapM)} if one place is closed` : ''}
               </div>
               {p.route.backupGapM !== null && (
-                <div className="mono-num mt-0.5 text-[13px] text-gap/85">
+                <div className={`mono-num mt-0.5 text-[13px] ${p.isFastest ? 'text-gap/85' : 'text-sky/85'}`}>
                   If any one place is closed: {formatGap(p.route.backupGapM)}
                 </div>
               )}

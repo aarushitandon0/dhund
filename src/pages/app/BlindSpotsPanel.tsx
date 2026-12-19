@@ -9,6 +9,9 @@ export default function BlindSpotsPanel({ city, parkingOn = false }: { city: Cit
   return (
     <div className="flex flex-col gap-5">
       <section>
+        <p className="text-[15px] leading-relaxed text-mist/85">
+          For the city: where roads are far from a mapped place to stop.
+        </p>
         <span className="mono-label text-[12px] text-mist/75">Blind-spot map · {city.name}</span>
         <h2 className="display mt-2 text-[1.5rem] text-frost">Where the fog has no place to stop.</h2>
         <p className="mt-2 text-[15px] leading-relaxed text-mist/80">

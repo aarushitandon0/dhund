@@ -6,6 +6,7 @@ import fleetRaw from '../../data/fleet_policy.json';
 import pauseHistoryRaw from '../../data/pause_history.json';
 import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import type { FieldValue } from './PlaceField';
+import { FOG_BANDS, formatBandLimit, type FogBandLimits } from '../../lib/fogBands';
 
 const STEPS = [0, 2, 4, 6, 8, 10] as const;
 
@@ -128,6 +129,8 @@ export default function DeliveryAppsPanel({
   onExtraMinutes,
   pauseBelowM,
   onPauseBelowM,
+  fogBandLimits,
+  onFogBandLimits,
 }: {
   city: CityInfo;
   pickup: FieldValue | null;
@@ -141,6 +144,8 @@ export default function DeliveryAppsPanel({
   onExtraMinutes: (n: number) => void;
   pauseBelowM: number;
   onPauseBelowM: (n: number) => void;
+  fogBandLimits: FogBandLimits;
+  onFogBandLimits: (updater: (prev: FogBandLimits) => FogBandLimits) => void;
 }) {
   const cityData = fleet.cities[city.id] ?? null;
   const limitData = cityData ? (cityData.limits[String(extraMinutes)] ?? null) : null;
@@ -179,6 +184,9 @@ export default function DeliveryAppsPanel({
   return (
     <div className="flex flex-col gap-5">
       <div>
+        <p className="mb-2 text-[15px] leading-relaxed text-mist/85">
+          For the delivery company: how many extra minutes it allows and when to pause new orders.
+        </p>
         <h2 className="text-[20px] font-medium leading-snug text-frost">
           One rule for the app. One route for the rider.
         </h2>
@@ -245,6 +253,54 @@ export default function DeliveryAppsPanel({
         <p className="mt-2 text-[12px] leading-relaxed text-mist/70">
           One airport reading for the whole city, not for each road. Riders should not lose pay for held time.
         </p>
+      </section>
+
+      <section aria-label="Fog bands and the gap limit">
+        <h3 className="text-[15px] font-medium text-frost">Suggested gap limit for each fog band</h3>
+        <p className="mt-1 text-[12px] leading-relaxed text-mist/70">
+          Dhundh&rsquo;s suggested defaults, not an official standard. Only the band names follow the India
+          Meteorological Department (IMD). Visibility is measured at the airport, not on each road; it never means a
+          route has better visibility or less fog.
+        </p>
+        <ul className="mt-2.5 flex flex-col gap-1.5">
+          {FOG_BANDS.map((b) => {
+            const value = b.id in fogBandLimits ? fogBandLimits[b.id] : b.defaultLimitM;
+            const options = Array.from(new Set([...(city.limits_m ?? []), ...(value !== null ? [value] : [])])).sort(
+              (a, z) => z - a,
+            );
+            return (
+              <li
+                key={b.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/[0.02] px-2.5 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-[14px] text-frost">{b.label}</div>
+                  <div className="mono-num text-[12px] text-mist/65">
+                    {b.rangeText}
+                    {b.holdOrders ? ' · hold new orders' : ''}
+                  </div>
+                </div>
+                <select
+                  aria-label={`${b.label} gap limit`}
+                  value={value === null ? 'none' : String(value)}
+                  onChange={(e) => {
+                    const next = e.target.value === 'none' ? null : Number(e.target.value);
+                    onFogBandLimits((prev) => ({ ...prev, [b.id]: next }));
+                  }}
+                  className="rounded-lg border border-white/12 bg-night/70 px-2.5 text-[13px] text-frost outline-none focus:border-sky/60"
+                  style={{ minHeight: 40 }}
+                >
+                  <option value="none">No limit</option>
+                  {options.map((m) => (
+                    <option key={m} value={String(m)}>
+                      {formatBandLimit(m)}
+                    </option>
+                  ))}
+                </select>
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section aria-label="Extra minutes allowed">

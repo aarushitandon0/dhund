@@ -7,107 +7,173 @@
 When a rider can't see the road, the question isn't "what's the fastest way?"<br>
 It's "**if I have to stop, where?**"
 
-[Watch the 3-minute demo](VIDEO_URL_PLACEHOLDER) · [Run it with one command](#run-it) · [How it works](#how-it-works) · [What it can't do](#what-it-cant-do)
+[▶ Watch the demo](VIDEO_URL_PLACEHOLDER) · [Why it matters](#why-this-matters) · [Results](#results) · [See the app](#see-the-app) · [How it works](#how-it-works) · [AWS](#built-on-aws) · [Run it](#run-it)
 
-![Dhundh landing page](docs/readme/landing-hero.png)
+![Dhundh landing page](docs/screens/3g/01-landing-1920.png)
 
 </div>
 
-Dhundh (Hindi for *fog*) compares the routes between two points before a ride. It finds the quickest one that **never goes further than a set distance without passing a mapped place to stop**: a hospital, fuel station or pharmacy. It covers all of Delhi and Lucknow, and runs its own routing engine on AWS Lambda, with no AWS account needed to try it.
+Dhundh (Hindi for *fog*) plans a delivery route **before** the ride, so the rider leaves knowing where they can pull in. It finds the quickest route that never goes further than a set distance without passing a mapped hospital, fuel station or pharmacy.
 
-![Longest stretch without a mapped place to stop: 2,811 m on the fastest route, 958 m with Dhundh](docs/readme/with-without.svg)
+It has its own routing engine, covers **all of Delhi and Lucknow**, and is built on AWS Lambda.
 
-**Across 200 simulated trips, 129 got a shorter longest stretch**, for under two extra minutes on average ([details](#results)).
+![Dhundh planner. The fastest route has a 2.8 km stretch with no mapped place to stop, in red. Dhundh's route is in blue.](docs/screens/3g/02-planner-lucknow-1920.png)
+
+![Longest stretch without a mapped place to stop: 2,811 m on the fastest route, 958 m with Dhundh](docs/readme/with-without.png)
 
 ## Why this matters
 
 It's six on a winter morning. You're out of milk for chai, so you order some from bed. Across the city, someone starts a bike and rides into the fog to bring it.
 
-- **17,015 people died in road accidents in foggy and misty weather in India in 2025**, in 37,513 accidents ([Ministry of Road Transport and Highways](https://morth.gov.in/backend/documents/uploaded/Road%20Accidents%20in%20India%202025.pdf)). This counts everyone on the road, not only delivery riders.
-- **When visibility is near zero, Delhi Traffic Police advise** pulling into a place such as a local business's parking lot ([IANS, December 2023](https://www.dtnext.in/news/national/dense-fog-prompts-delhi-police-traffic-advisory-commuters-urged-to-take-precautions-757455)). Stopping on the road itself risks being hit from behind.
-- **Riders have raised it themselves.** Before the strike of 31 December 2025, one of their requests was to stop deliveries after 11 PM in heavy fog ([India.com](https://www.india.com/news/india/attention-delhi-ncr-residents-swiggy-zomato-zepto-blinkit-other-gig-workers-to-not-work-on-dec-31-nationwide-strike-10-minute-delivery-heres-why-8245422/)).
+**Fog is deadly on Indian roads**
 
-The advice is clear: pull into a proper place. But a route planned only for speed never checks whether there is one on the way. **Dhundh does.**
+- **17,015 people died** in road accidents in foggy and misty weather in India in 2025, in 37,513 accidents. That counts everyone on the road, not only delivery riders. [[1]](#sources)
+- **Being hit from behind is the deadliest type of crash.** It caused 44,114 deaths in 2025, or 23.9% of all road deaths, in all weather. [[1]](#sources)
+- **It's happening now.** On 17 December 2026, the day this hackathon opened, seven vehicles collided in dense fog in Lucknow, police said. [[2]](#sources)
 
-## What you can do with it
+**The advice is clear, but hard to follow**
 
-| Feature | What it gives you |
+- When visibility is near zero, Delhi Traffic Police advise pulling into a place such as **the parking lot of a local business**. [[3]](#sources)
+- In a survey of 1,000 platform workers in 10 cities, including Delhi and Lucknow, **74.6% reported having no rest areas**. [[4]](#sources)
+
+**Riders have asked for change**
+
+- Before the strike of 31 December 2025, one request was to stop deliveries after 11 PM in heavy fog. [[5]](#sources)
+- In January 2026, the Labour Minister asked delivery companies to drop 10-minute promises and put rider safety first. [[6]](#sources)
+
+So riders are told to pull into a proper place. But a route planned only for speed never checks whether there is one on the way. **Dhundh does.**
+
+## Results
+
+### One ride, two routes
+
+| Lucknow, Hazratganj to Mahanagar | Fastest route | With Dhundh |
+|---|:---:|:---:|
+| Longest stretch with no mapped place to stop | 2.8 km | **0.96 km** |
+| Places to stop on the way | 3 | **7** |
+| Ride time | 8.4 min | 14.2 min |
+| Distance | 4.4 km | 5.5 km |
+
+On a longer ride across Lucknow, the difference is bigger still. Between **Mahanagar and Alambagh**, five more minutes takes the rider from **4 places to 19**, and cuts the longest stretch from 4.6 km to 1.8 km.
+
+![Mahanagar to Alambagh: Dhundh's route passes 19 places to stop instead of 4](docs/screens/3d/1440-clear-win-lucknow-mahanagar-alambagh.png)
+
+### 200 rides: 129 got a better route
+
+**What we did.** We made 200 random trips, 100 in Delhi and 100 in Lucknow. For each one we asked: *if the rider is allowed up to six extra minutes, is there a route where places to stop are closer together?*
+
+**What we found.** For **129 of them, nearly two in three, the answer was yes.** The average cost across all 200 trips was 1.8 minutes. For the trips that changed, it was about 2.7.
+
+**What "better" means.** Every route has one longest stretch with nowhere mapped to pull in. On a better route, that stretch is shorter, and there are at least as many separate spots to stop.
+
+| City | Better route found | Typical longest stretch | Average cost per trip |
+|---|---|---|---|
+| Delhi | 62 of 100 | 3.4 km → **2.3 km** | 1.7 min, 0.6 km |
+| Lucknow | 67 of 100 | 3.3 km → **2.5 km** | 1.9 min, 0.6 km |
+
+**Why it matters**
+
+- **For the rider:** if the fog closes in, there's less road to cover before the next place to pull in.
+- **For the customer:** the milk arrives a few minutes later, and the arrival time says so from the start.
+- **For the delivery company:** the cost is small, known in advance, and controlled by one setting.
+
+On the other 71 trips, nothing beat the fastest route within six minutes, so Dhundh kept it and added no delay.
+
+### How many extra minutes are worth it?
+
+```mermaid
+xychart-beta
+  title "Trips that got a better route, out of 200"
+  x-axis "Extra minutes allowed" ["0", "2", "4", "6", "8", "10"]
+  y-axis "Trips" 0 --> 200
+  bar [7, 88, 114, 129, 135, 141]
+```
+
+Just two minutes already helps 88 trips. After six, the gains flatten. That's why six is the setting we show.
+
+### What if one place is closed?
+
+Hours on a map can be wrong, so Dhundh also plans for a closed door. On the Hazratganj trip, **one more minute buys a route that stays under 1.5 km even if any single place is shut.**
+
+| Route | Time | Longest stretch | Places | If any one is closed |
+|---|---|---|---|---|
+| Fastest | 8.4 min | 2,811 m | 3 | 3,795 m |
+| Dhundh, 2 km limit | 9.6 min | 1,962 m | 4 | 2,946 m |
+| Dhundh, 1.5 km limit | 13.1 min | 1,223 m | 7 | 2,093 m |
+| **Dhundh, 1 km limit (default)** | **14.2 min** | **958 m** | **7** | 2,002 m |
+| Dhundh backup route | 15.1 min | 958 m | 9 | **1,428 m** |
+
+### How often is the fog really this bad?
+
+We checked 14 days of airport visibility reports, from 5 to 9 AM. That's 70 hours in each city.
+
+| Visibility under | Lucknow | Delhi |
+|---|---|---|
+| 1 km | 22 hours, on 7 mornings | 8 hours, on 4 mornings |
+| 500 m | 17 hours, on 4 mornings | 1 hour, on 1 morning |
+| **200 m** | **7 hours, on 3 mornings** | 0 hours |
+
+Those three Lucknow mornings were 15, 17 and 18 December 2026.
+
+## See the app
+
+### Plan: trade minutes for metres
+
+Move one slider from 3 km down to 800 m. Every step shows what a shorter stretch costs in time. If a limit can't be met, Dhundh says so.
+
+![The slider and the chart of minutes against longest stretch](docs/screens/1920-lucknow-tradeoff.png)
+
+### Check every place before you go
+
+Tap a place to see its kind, its listed hours, how far along the route it is, and how far away it is by road.
+
+![Place card for K.K Hospital on the planner map](docs/screens/3g/09-place-card-1920.png)
+
+### Report a closed place
+
+One rider reports a place closed, and the next plan leaves it out for three hours. Here, K.K Hospital is closed in a test report, and the blue route has changed.
+
+![The route changes after a place is reported closed](docs/screens/3g/03-report-closed-1920.png)
+
+### For the rider: hear it, take it along, preview it
+
+| The plan, read aloud in Hindi or English | Sent to a phone by QR code |
 |---|---|
-| **Compare every route** | See each path's time, longest stretch without a place to stop, and number of separate spots. If the fastest route is already the best, Dhundh says so. |
-| **Trade minutes for metres** | Move one slider from 3 km down to 800 m and see what each limit costs in time. If a limit can't be met, it says so. |
-| **Ask "what if it's closed?"** | Every route shows its worst case if any one place turns out to be closed. Dhundh also looks for a backup route that still holds. |
-| **Report a closed place** | One rider's report removes that place from the next plan for three hours. |
-| **Set one rule for a fleet** | A delivery app sets the extra minutes it allows, and gets one recommended route back. No rider compares maps at 6 AM. |
-| **Hold orders in thick fog** | New orders can pause when measured airport visibility falls below the company's limit. |
-| **Hear it, then take it along** | The plan is read aloud in Hindi or English, then sent to a phone by QR code. |
+| ![Spoken briefing in the rider view](docs/screens/3g/06-briefing-1920.png) | ![QR code and Google Maps link](docs/screens/3g/10-send-to-phone-panel-1920.png) |
+| **A simulated ride, seen from behind** | **The same ride from above** |
+| ![Simulated ride, angled view](docs/screens/3g/07-start-ride-1920.png) | ![Simulated ride, top view](docs/screens/ride/1440-ride-top.png) |
 
 **One design rule runs through all of it:** nothing asks a rider to read or tap while riding. Every decision is made before the ride.
 
-| Planner | Simulated ride |
+### For the customer: an honest arrival time
+
+The customer sees the real arrival time from the first minute, so nobody has to race the clock.
+
+| In the planner | On the landing page |
 |---|---|
-| ![Planner showing a trip in Delhi](docs/readme/planner.png) | ![Simulated ride, angled view](docs/readme/ride.png) |
+| ![Customer view with the updated arrival time](docs/screens/1920-lucknow-customer.png) | ![Rider and customer phones showing the same route](docs/screens/3f/after-1440-two-screens.png) |
 
-![Every road in Lucknow, coloured by distance to the nearest mapped place to stop](docs/readme/blind-spot-map.png)
+### For the delivery company: one rule, one route
 
-## Run it
+No rider should compare maps at 6 AM. The company sets the extra minutes it allows, and gets one recommended route back for every order. It can also hold new orders when measured airport visibility falls below its limit.
 
-You need **Docker Desktop (running)**, Node.js, Python 3.12 and the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html). You don't need an AWS account or any keys.
+| Set the rule | Call it from any app |
+|---|---|
+| ![Fog pause and extra-minutes settings](docs/screens/3g/05-for-apps-200-1920.png) | ![The API request and response](docs/screens/3h/06-for-apps-api-call-1440.png) |
 
-```powershell
-npm install
-powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
-```
+### For the city: where the fog has no place to stop
 
-The script starts the database, the Lambda function and the website, plans one trip in each city to warm up, prints every address and opens the planner.
+Every road, coloured by its distance to the nearest mapped place to stop. Blue is close, red is far.
 
-**Try this first:** choose **Lucknow**, Hazratganj to Mahanagar. The fastest route has a 2.8 km stretch with no mapped place to stop. Dhundh's has 960 m. Then report K.K Hospital as closed and plan again.
+![Blind-spot map of Lucknow](docs/screens/1920-lucknow-blind.png)
 
-<details>
-<summary><b>Start each part by hand</b></summary>
+| Share of road length near a mapped place to stop | Delhi | Lucknow |
+|---|---|---|
+| Within 300 m | 12.4% | 9.6% |
+| Within 800 m | 42.2% | 33.6% |
+| Within 1.5 km | 65.1% | 58.6% |
 
-From the repository root, in PowerShell:
-
-```powershell
-# Window 1: the API
-python backend/scripts/build_local.py
-sam build
-
-# Optional: rider reports
-docker run -d --name dhundh-dynamodb-local -p 8000:8000 amazon/dynamodb-local
-python backend/scripts/create_local_reports_table.py
-
-sam local start-api -t .aws-sam/build/template.yaml --warm-containers EAGER --host 127.0.0.1 --port 3001
-```
-
-```powershell
-# Window 2: the website
-$env:VITE_API_URL = 'http://127.0.0.1:3001'
-npm run build
-npm run preview
-```
-
-Open `http://localhost:4173/app`. To check the API, open `http://127.0.0.1:3001/health` and look for `"runtime":"sam-local"`.
-
-To check the demo numbers without the website:
-
-```powershell
-$body = '{"city":"lucknow","pickup":{"lat":26.8467,"lon":80.9462},"drop":{"lat":26.876,"lon":80.927},"definition":"B"}'
-$r = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3001/plan -ContentType 'application/json' -Body $body
-$r.fastest | Select-Object minutes, distance_m, longest_gap_m
-$r.options | Select-Object limit_m, feasible, minutes, longest_gap_m
-```
-
-To run the backend tests:
-
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r backend/prep/requirements.txt
-.venv\Scripts\python -m pytest backend/tests
-```
-
-More: [local AWS guide](docs/RUN_LOCAL_AWS.md) · [API reference](backend/API.md) · [deployment guide](backend/DEPLOY.md)
-
-</details>
+In both cities, most road length is more than 800 m from a mapped place to stop. That's why choosing the route matters.
 
 ## How it works
 
@@ -124,41 +190,51 @@ flowchart LR
   D --> G
 ```
 
-The first path to reach the destination this way is the quickest one that never breaks the limit.
-
-1. **The map.** OpenStreetMap roads for a whole city, cut into pieces of at most 50 m. Delhi alone is 918,661 points and 1,364,835 road pieces.
-2. **The search.** A label-setting Dijkstra where each state is *(road point, metres since the last place)*. A state is dropped when another at the same point is at least as good on both time and distance.
-3. **What if one place is closed?** A second search tracks two distances: since the last place, and since the last place *other than that one*. The route has to hold whichever single place is shut.
+1. **The map.** OpenStreetMap roads for two whole cities, cut into pieces of at most 50 m.
+2. **The search.** A label-setting Dijkstra where each state is *(road point, metres since the last place)*. A state is dropped when another at the same point is at least as good on both time and distance. The first path to arrive is the quickest one that keeps the limit.
+3. **If one place is closed.** A second search tracks two distances: since the last place, and since the last place *other than that one*. The route has to hold whichever single place is shut.
 4. **More help on the way.** A third search prefers roads near places to stop. The minutes shown are always real travel time.
 
-The router uses **only the Python standard library**, so the Lambda stays small with no native dependencies.
+![A 1.5 km limit: the dotted line is the fastest route, the blue line is Dhundh's](docs/screens/3f/after-1440-how-0.png)
 
-**How we know it's right**
+**The scale**
+
+| | Delhi | Lucknow |
+|---|---|---|
+| Road points | 918,661 | 248,023 |
+| Road connections | 1,364,835 | 350,709 |
+| Hospitals, fuel stations and pharmacies counted | 1,787 | 326 |
+
+Once a city is loaded, planning took a median of about 2 seconds on a laptop, and under 5 at worst. The router uses **only the Python standard library**.
+
+### How we checked it
 
 | Check | Result |
 |---|---|
-| Closed-place search against an independent search, before it was built | 4,000 random graphs, 0 disagreements |
-| The project's own closed-place search against brute force | 600 random graphs at 4 limits each, 0 mismatches |
-| Closing every place on two backup routes, one at a time | 23 closures, the limit never broke |
-| AWS SAM answers against the plain local server | Equal on all 10 test trips |
-| Backend test suite | 131 tests pass |
+| Backend test suite | **131 tests pass** |
+| Closed-place search against an independent search | 4,000 random graphs, **0 disagreements** |
+| Closed-place search against brute force | 600 random graphs at 4 limits each, **0 mismatches** |
+| Closing every place on two backup routes, one at a time | 23 closures, **the limit never broke** |
+| AWS SAM answers against the plain local server | **Equal on all 10** test trips |
 
-The base problem is known in research as the weight-constrained shortest path problem with replenishment (Smith, Boland and Waterer, *Computers & Operations Research*, 2012). We didn't invent it. We built it for riders in fog.
+The underlying problem is known in research as a shortest path with a weight limit and replenishment. The same maths appears in planning rest for airline crews. [[7]](#sources) We bring the idea to riders in fog.
 
 <details>
 <summary><b>Routing details: limits, time budgets and speeds</b></summary>
 
+<br>
+
 - **Limits tried:** 3, 2.5, 2, 1.5, 1.2, 1 and 0.8 km. Once one can't be met, smaller ones are marked infeasible.
-- **Search area:** 2 km each side of the direct line, then 4 km. "Infeasible" describes the mapped data in that area, not every road that exists.
+- **Search area:** 2 km each side of the direct line, then 4 km. "Infeasible" describes the mapped data in that area.
 - **Time budgets:** 12 s for the limits, 3 s for more-help routes, 6 s for backup routes. If time runs out, the response is marked `partial`.
 - **Trip length:** up to 8 km in a straight line.
 - **More-help routes** are kept only if they are at most 8 minutes slower and have more places than every route that is as quick or quicker.
 - **Separate spots:** places within 200 m of each other along the road count as one, so a cluster of pharmacies doesn't look like help all along the way.
-- **The fleet rule:** a route qualifies if it fits the extra minutes and has at least as many spots as the fastest. The one with the shortest longest stretch wins. If none is better, the fastest route is recommended.
-- **The fog pause rule:** `hold`, `go` or `unknown` from the latest airport reading. It answers `unknown` when the reading is older than 90 minutes, and never changes the route.
-- **Reach by road:** each place also shows its driving distance from the route, following one-way streets. It's for information and doesn't change the route.
+- **Fleet rule:** a route qualifies if it fits the extra minutes and has at least as many spots as the fastest. The one with the shortest longest stretch wins.
+- **Fog pause rule:** `hold`, `go` or `unknown` from the latest airport reading. It never changes the route.
+- **Reach by road:** each place shows its driving distance from the route, following one-way streets.
 
-**What counts as a place to stop.** A hospital, or a fuel station or pharmacy, within 100 m of the road in a straight line. Unknown hours are counted and labelled. Places tagged with hours that rule out early morning are left out. Mapped parking can be switched on, but is off by default because public access is mostly not confirmed.
+**What counts as a place to stop.** A hospital, fuel station or pharmacy within 100 m of the road in a straight line. Unknown hours are counted and labelled. Places whose listed hours rule out early morning are left out. Mapped parking can be switched on.
 
 **Assumed two-wheeler speeds (km/h):** trunk 40, primary 35, secondary 30, tertiary 25, unclassified 20, residential 18, service 12, living street 10. Motorways are removed.
 
@@ -185,58 +261,154 @@ flowchart LR
 | **Amazon S3** | Holds the prepared road graphs and places | Local files |
 | **AWS SAM** | Defines, builds and runs the backend | In use |
 
-**Why Lambda fits.** Fog comes for a few hours on a few mornings. A delivery app needs many plans at 6 AM and almost none at noon, so nothing should sit idle and cost money in between.
+**Why Lambda fits.** Fog comes for a few hours on a few mornings. A delivery app needs many plans at 6 AM and few at noon, so nothing should sit idle and cost money in between.
 
-**Is it live?** Not right now. Our AWS account is under review, so the same Lambda handler runs locally on AWS SAM. The cloud template is in [`backend/template.yaml`](backend/template.yaml).
+**Where it runs today.** The same Lambda handler runs locally on AWS SAM while our AWS account is under review. The cloud template is ready in [`backend/template.yaml`](backend/template.yaml).
 
-## Results
+![The Dhundh Lambda function answering requests through AWS SAM](docs/screens/3e/sam-terminal.png)
 
-**One trip: Lucknow, Hazratganj to Mahanagar**
+### One call from a delivery app
 
-| Route | Time | Longest stretch | Places | If any one is closed |
-|---|---|---|---|---|
-| Fastest | 8.4 min | 2,811 m | 3 | 3,795 m |
-| Dhundh, 2 km limit | 9.6 min | 1,962 m | 4 | 2,946 m |
-| **Dhundh, 1 km limit (default)** | **14.2 min** | **958 m** | **7** | 2,002 m |
-| Backup route | 15.1 min | 958 m | 9 | **1,428 m** |
+```http
+POST /plan
+```
 
-One more minute buys a route that stays under 1.5 km even if any single place is shut.
+```json
+{
+  "city": "lucknow",
+  "pickup": { "lat": 26.8467, "lon": 80.9462 },
+  "drop": { "lat": 26.876, "lon": 80.927 },
+  "definition": "B",
+  "max_extra_minutes": 6
+}
+```
 
-**One rule: up to six extra minutes** (100 simulated trips per city, 1.5 to 6 km, fixed seed)
+Part of the real answer:
 
-| City | Trips with a better route | Median longest stretch | Average cost per trip |
-|---|---|---|---|
-| Delhi | 62 of 100 | 3,368 m → 2,255 m | +1.67 min, +0.61 km |
-| Lucknow | 67 of 100 | 3,287 m → 2,478 m | +1.85 min, +0.61 km |
+```json
+{
+  "recommended": {
+    "minutes": 14.2,
+    "extra_minutes": 5.8,
+    "distance_m": 5543,
+    "longest_gap_m": 958,
+    "fastest_longest_gap_m": 2811,
+    "places": 7,
+    "spots": 6,
+    "changed": true
+  }
+}
+```
 
-"Better" means a shorter longest stretch and at least as many separate spots. The other 71 trips kept the fastest route, because nothing beat it within the rule.
+| Route | What it does |
+|---|---|
+| `POST /plan` | Compares routes and returns a recommendation |
+| `GET /conditions` | Latest airport visibility for a city |
+| `GET /reports`, `POST /reports` | Reads or adds rider reports |
+| `GET /cities` | Cities, presets and limits |
+| `GET /health` | Status and build |
 
-**And it's a real winter problem.** Between 5 and 9 AM, over 14 days, visibility at Lucknow airport fell below 200 m on three mornings: 15, 17 and 18 December 2026.
+The full contract is in the [API reference](backend/API.md).
+
+## Run it
+
+You need **Docker Desktop (running)**, Node.js, Python 3.12 and the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html). **No AWS account and no keys.**
+
+```powershell
+npm install
+powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
+```
+
+This one command starts the database, the Lambda function and the website, plans a trip in each city to warm up, and opens the planner.
+
+**Try this first:** choose **Lucknow**, Hazratganj to Mahanagar. Compare the red stretch with the blue route. Then report K.K Hospital as closed and plan again.
+
+<details>
+<summary><b>Start each part by hand, or run the tests</b></summary>
+
+<br>
+
+From the repository root, in PowerShell:
+
+```powershell
+# Window 1: the API
+python backend/scripts/build_local.py
+sam build
+
+# Optional: rider reports
+docker run -d --name dhundh-dynamodb-local -p 8000:8000 amazon/dynamodb-local
+python backend/scripts/create_local_reports_table.py
+
+sam local start-api -t .aws-sam/build/template.yaml --warm-containers EAGER --host 127.0.0.1 --port 3000
+```
+
+```powershell
+# Window 2: the website
+$env:VITE_API_URL = 'http://127.0.0.1:3000'
+npm run build
+npm run preview
+```
+
+Open `http://localhost:4173/app`. To check the API, open `http://127.0.0.1:3000/health` and look for `"runtime":"sam-local"`.
+
+```powershell
+# Backend tests
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r backend/prep/requirements.txt
+.venv\Scripts\python -m pytest backend/tests
+```
+
+</details>
+
+More: [local AWS guide](docs/RUN_LOCAL_AWS.md) · [API reference](backend/API.md) · [deployment guide](backend/DEPLOY.md)
+
+## What already exists
+
+Good tools already solve nearby problems. Here is where Dhundh is different.
+
+| Tool | What it does | What Dhundh adds |
+|---|---|---|
+| [Reach By Routes](https://reachbyroutes.in/petrol-pump-finder/) | Shows the longest stretch without a petrol pump on a drive | It reports on one route. Dhundh **chooses a different route** to shorten the stretch |
+| [Restora](https://github.com/sweetylearner-max/Restora) | Suggests rest stops for gig workers along a trip | It picks stops near a route. Dhundh **limits the distance between them** |
+| [A Better Routeplanner](https://abetterrouteplanner.com/) | Plans electric car trips around charging stops | The same kind of thinking, for **people who need to pull in**, not batteries |
 
 ## What we tested and left out
 
-| Idea | What we found | Decision |
+| Idea | What we found | What we did |
 |---|---|---|
 | Use a fog forecast | It caught **0 of 30** low-visibility hours at the two airports | We use measured visibility |
-| Suggest one new rest point | Even the best spot fixed only 4 of 300 trips | Dropped |
-| Promise a place every 800 m | Not possible on many trips with the mapped data | 1 to 2 km is realistic, and the app says so |
-| Choose roads with less fog or cleaner air | We found no street-by-street fog data, and a trip is smaller than one air-quality grid cell | We show area conditions and never rank routes by them |
-| Add a chatbot | It doesn't help a rider in fog | Not built |
+| Suggest one new rest point | Even the best spot fixed only 4 of 300 trips | Dropped it |
+| Rank roads by fog or air quality | No street-by-street fog data that we could find | We show city conditions, and never rank routes by them |
+| Add a chatbot | It doesn't help a rider in fog | Built a better router instead |
 
-## What it can't do
+## Questions you might ask
 
-- **It doesn't claim to prevent accidents.** Nobody has measured that. A real trial would have to.
-- **No delivery rider has used it yet,** and the fleet results come from simulated trips, not real orders.
-- **A mapped place isn't a guaranteed stop.** Opening hours and entrances aren't confirmed. On 10 test trips, 57 of 102 places were within 300 m by road. On the demo trip, it's 6 of 7.
-- **Some trips don't improve.** One in ten still has a stretch of about 6 km after the six-minute rule, and backup routes are often not available.
-- **Conditions are for a whole city.** Visibility is one airport reading. Air quality is modelled, and it isn't fog.
-- **Travel times are estimates.** There's no live traffic, and speeds are our own assumption. For the demo trip, Google Maps showed 20 minutes where Dhundh says 14.
-- **Rider reports aren't verified.** A real launch needs rider sign-in. Reports store only the city, place, status and time.
-- **The ride is a simulation,** not live navigation. Dhundh covers two cities.
+**Why not just use Google Maps?**
+Use both. Dhundh chooses the route before the ride, then opens it in Google Maps by QR code for directions. Google Maps may still pick slightly different roads between points.
 
-## What comes next
+**Can't a rider stop anywhere?**
+Police advice is to pull into a proper place. A rider stopped on a foggy road can be hit by a vehicle that doesn't see them in time.
 
-One dark store, about 20 riders and two foggy weeks. We'd measure the extra minutes, where riders really stop, and whether they'd keep using it. The delivery company would pay, never the rider, and time spent waiting out the fog shouldn't cost riders their income.
+**Will companies accept slower trips?**
+They set the limit themselves. At six minutes, the average cost was 1.8 minutes a trip, and trips with nothing to gain weren't slowed at all.
+
+**Are the places really open?**
+Not always, and the app says so. That's why riders can report a closed place, and why Dhundh looks for a backup route.
+
+**Does it prevent accidents?**
+We don't claim that. Only a real trial can measure it, and that's our next step.
+
+## Where it stands, and what comes next
+
+Dhundh is a working prototype, tested on simulated trips. Places come from OpenStreetMap, visibility is one airport reading per city, and travel times don't include live traffic.
+
+**The next step is a real pilot:** one dark store, about 20 riders and two foggy weeks. We'd measure:
+
+1. where riders really stop, and how often
+2. what it costs in minutes and kilometres
+3. whether riders keep using it
+
+After that come rider sign-in for reports, more cities, and the companies' own rest points on the map. The delivery company would pay, never the rider, and time spent waiting out the fog shouldn't cost riders their income.
 
 ## Project layout
 
@@ -249,8 +421,20 @@ backend/template.yaml  AWS SAM template for the cloud
 template.yaml          AWS SAM template for your laptop
 src/                   React, TypeScript and MapLibre website
 scripts/               one-command demo start
-docs/                  guides and images
+docs/                  guides and screenshots
 ```
+
+## Sources
+
+1. Ministry of Road Transport and Highways, [Road Accidents in India 2025](https://morth.gov.in/backend/documents/uploaded/Road%20Accidents%20in%20India%202025.pdf)
+2. PTI in ThePrint, [Dense fog triggers road accidents in UP](https://theprint.in/india/dense-fog-triggers-road-accidents-in-ups-lucknow-bareilly-hamirpur-two-killed-eight-injured/3129568/), 17 December 2026
+3. IANS in DT Next, [Delhi Police fog advisory](https://www.dtnext.in/news/national/dense-fog-prompts-delhi-police-traffic-advisory-commuters-urged-to-take-precautions-757455), 29 December 2023
+4. Janpahal and Gig Workers Association study, reported by [The Wire](https://m.thewire.in/article/labour/most-of-indias-gig-workers-work-overtime-over-64-suffer-from-fatigue-and-74-6-know-nothing-of-rest-areas-study)
+5. India.com, [What gig workers asked for before the strike](https://www.india.com/news/india/attention-delhi-ncr-residents-swiggy-zomato-zepto-blinkit-other-gig-workers-to-not-work-on-dec-31-nationwide-strike-10-minute-delivery-heres-why-8245422/), 26 December 2025
+6. Gulf News, [Delivery companies and the 10-minute promise](https://gulfnews.com/world/asia/india/swiggy-blinkit-drop-10-minute-delivery-after-indian-govt-flags-rider-safety-1.500406940), 13 January 2026
+7. Smith, Boland and Waterer, [Solving shortest path problems with a weight constraint and replenishment arcs](https://doi.org/10.1016/j.cor.2011.07.017), *Computers & Operations Research*, 2012
+
+Every Dhundh number on this page comes from this project's own tests and data files.
 
 ## Credits
 
@@ -258,8 +442,7 @@ docs/                  guides and images
 - **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. See [`LICENSE-DATA.md`](backend/data/LICENSE-DATA.md). Map tiles by OpenFreeMap.
 - **Visibility:** airport METAR reports from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/).
 - **Air quality:** CAMS via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api), CC BY 4.0, non-commercial use.
-- **Third-party code:** see [`NOTICE.md`](NOTICE.md).
-- **Licence:** MIT. See [`LICENSE`](LICENSE).
+- **Third-party code:** see [`NOTICE.md`](NOTICE.md). **Licence:** MIT, see [`LICENSE`](LICENSE).
 
 All project code was written after AWS Winter Hacks opened on 17 December 2026.
 

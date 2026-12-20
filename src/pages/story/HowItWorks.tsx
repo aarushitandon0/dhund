@@ -33,27 +33,26 @@ const MAP_CREDIT = '© OpenStreetMap contributors';
 const DEFAULT_LIMIT = formatLimit(getDefaultGapLimit());
 const DELHI_SUMMARY = getBlindSpotSummary();
 const DELHI_SHARE_800 = formatSharePercent(DELHI_SUMMARY?.share_within_m['800'] ?? 0);
-const DELHI_SHARE_1500 = formatSharePercent(DELHI_SUMMARY?.share_within_m['1500'] ?? 0);
 
 const LAYERS = [
   {
     index: '01',
-    title: 'A limit on the gap',
-    description: `Say “never more than ${DEFAULT_LIMIT} without a stop.” Dhundh finds the quickest route that keeps that promise. Measured airport visibility and current air quality are shown beside the routes.`,
-    why: 'Not a guess among a few options: the quickest route that obeys the limit, on the mapped data.',
+    title: 'Every route gets a maximum gap',
+    description: `A place to stop is a fuel station, hospital or pharmacy close to the road. Pick the longest stretch a rider may go without passing one, such as ${DEFAULT_LIMIT}, and Dhundh finds the quickest route that stays within it. In thicker fog it suggests a shorter limit.`,
+    why: 'In heavy fog, a rider who has to stop needs somewhere off the road to do it.',
   },
   {
     index: '02',
-    title: 'Minutes for metres',
+    title: 'Shorter gaps cost minutes, and you see how many',
     description:
-      'Every route costs time. Dhundh shows the trade: how many extra minutes buy how many fewer metres between stops. It also shows what happens if one of those places is closed.',
-    why: 'You choose the point on the curve.',
+      'On this Lucknow ride, the fastest route has a 2.8 km stretch with nowhere to stop. Adding 6 minutes brings the longest stretch under 1 km. Dhundh recommends one route, and the rider can pick any other.',
+    why: "The customer's arrival time updates with the choice, so the rider isn't pushed to make up time.",
   },
   {
     index: '03',
-    title: 'The blind-spot map',
-    description: `Every road is coloured by how far it is from the nearest mapped place to stop. In Delhi, ${DELHI_SHARE_800} of road length is within 800 m of one, and ${DELHI_SHARE_1500} within 1.5 km.`,
-    why: 'The blind-spot map shows which roads are furthest from a mapped place to stop.',
+    title: 'Every road in the city, measured the same way',
+    description: `Dhundh colours each road by its distance to the nearest place to stop. In Delhi, only ${DELHI_SHARE_800} of road length is within 800 m of one. If a rider reports a place closed, new plans avoid it for three hours.`,
+    why: 'The gaps become visible before a ride starts.',
   },
 ] as const;
 
@@ -767,6 +766,9 @@ export default function HowItWorks() {
         <div className="mx-auto max-w-2xl">
           <div className="mono-label text-[10px] text-slate">How it works</div>
           <h2 className="display mt-3 text-[clamp(2.1rem,4.6vw,3.4rem)] text-night">Three ideas. One route.</h2>
+          <p className="mt-3 max-w-[48ch] text-[0.95rem] leading-relaxed text-slate">
+            Dhundh is a route planner for delivery riders in fog. Besides time, it checks how far apart the places to stop are along the route.
+          </p>
           <RouteLegend className="mt-5" />
         </div>
 
@@ -803,6 +805,9 @@ export default function HowItWorks() {
           <div className="flex w-[35%] max-w-[470px] shrink-0 flex-col pt-4">
             <div className="mono-label text-[10px] text-slate">How it works</div>
             <h2 className="display mt-3 text-[clamp(2.1rem,3.6vw,3.3rem)] text-night">Three ideas. One route.</h2>
+            <p className="mt-3 max-w-[48ch] text-[0.95rem] leading-relaxed text-slate">
+              Dhundh is a route planner for delivery riders in fog. Besides time, it checks how far apart the places to stop are along the route.
+            </p>
 
             <div className="mt-9 flex min-h-0 flex-1 gap-5">
               <div className="relative w-[2px] shrink-0 overflow-hidden rounded-full bg-night/10" aria-hidden="true">

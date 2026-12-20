@@ -11,7 +11,7 @@ import {
   selectRoute,
 } from '../../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
-import { placeLabel } from '../../lib/placeName';
+import { isUnnamedPlace, placeLabel } from '../../lib/placeName';
 import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import ConditionsBlock from './ConditionsBlock';
@@ -388,8 +388,7 @@ function PlacesPreview({
                     <span className="mono-num mr-1 text-ember">{idx + 1}.</span>
                     {placeLabel(p.name, p.kind)}
                     <span className="text-mist/70">
-                      {' '}
-                      · {kindName(p.kind)} · {Math.round(p.atM)} m
+                      {isUnnamedPlace(p.name) ? '' : ` · ${kindName(p.kind)}`} · {Math.round(p.atM)} m
                     </span>
                   </span>
                   {!reachable && (
@@ -814,10 +813,10 @@ export default function PlannerPanel({
                 className="rounded-lg border border-white/12 bg-night/70 px-2.5 text-[14px] text-frost outline-none focus:border-sky/60"
                 style={{ minHeight: 40 }}
               >
-                <option value="off">Off — no preview</option>
+                <option value="off">Choose a fog level to preview</option>
                 {FOG_BANDS.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.label} ({b.rangeText})
+                    {b.id === 'clear' ? 'No fog (over 1000 m)' : `${b.label} (${b.rangeText})`}
                   </option>
                 ))}
               </select>
@@ -903,6 +902,9 @@ export default function PlannerPanel({
                 />
               </div>
               <div className="order-1 md:order-2">
+                <p className="mb-2 text-[12px] leading-snug text-mist/70">
+                  Recommended route selected. Tap another path to choose it.
+                </p>
                 <PathList
                   paths={paths}
                   selectedKey={selectedPath?.key ?? null}

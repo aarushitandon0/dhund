@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { PlanPlace, WireReport } from '../../data/api';
 import { formatGap } from '../../data/dhundh';
-import { placeLabel } from '../../lib/placeName';
+import { isUnnamedPlace, placeLabel } from '../../lib/placeName';
 import type { ReportTarget } from './PlannerPanel';
 
 interface PlaceCardProps {
@@ -59,7 +59,7 @@ export default function PlaceCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="mono-label text-[11px] text-ember">
-            {number}. {kindName(place.kind)}
+            {number}.{isUnnamedPlace(place.name) ? '' : ` ${kindName(place.kind)}`}
           </div>
           <div className="mt-0.5 text-[15px] font-medium leading-snug text-frost">
             {placeLabel(place.name, place.kind)}

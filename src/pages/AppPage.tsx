@@ -452,6 +452,10 @@ export default function AppPage() {
   const dropRef = useRef(drop);
   dropRef.current = drop;
   const modeAppliedRef = useRef('');
+  // Signature of the Lucknow demo trip; any change to city, pickup or drop ends demo mode.
+  const demoTripKeyRef = useRef('');
+  // Set while the demo trip's state update is still waiting to render.
+  const demoPendingRef = useRef(false);
   const rafRef = useRef(0);
   const rideTickRef = useRef<(now: number) => void>(() => {});
   const rideDragRef = useRef<() => void>(() => {});
@@ -931,6 +935,8 @@ export default function AppPage() {
     const lk = list.find((c) => c.id === 'lucknow') ?? list[0];
     if (!lk) return;
     const t = defaultTrip(lk);
+    demoTripKeyRef.current = `${lk.id}|${t.pickup.coord[0]},${t.pickup.coord[1]}|${t.drop.coord[0]},${t.drop.coord[1]}`;
+    demoPendingRef.current = true;
     setCityId(lk.id);
     setPickup(t.pickup);
     setDrop(t.drop);
@@ -967,6 +973,23 @@ export default function AppPage() {
       modeAppliedRef.current = '';
     }
   }, [mode, cityList, applyDemoTrip, dismissChoice]);
+
+  // Changing the city, pickup or drop leaves demo mode, so live fog works.
+  useEffect(() => {
+    if (mode !== 'demo' || !demoTripKeyRef.current) return;
+    const sig =
+      pickup && drop
+        ? `${cityId}|${pickup.coord[0]},${pickup.coord[1]}|${drop.coord[0]},${drop.coord[1]}`
+        : '';
+    if (sig === demoTripKeyRef.current) {
+      demoPendingRef.current = false;
+      return;
+    }
+    // Wait for the demo trip state to render once before treating a difference as a user change.
+    if (demoPendingRef.current) return;
+    demoTripKeyRef.current = '';
+    navigate('/app', { replace: true });
+  }, [mode, cityId, pickup, drop, navigate]);
 
   const goDemo = () => {
     dismissChoice();

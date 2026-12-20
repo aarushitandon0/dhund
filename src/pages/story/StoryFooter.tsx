@@ -35,13 +35,17 @@ export default function StoryFooter() {
             <span className="text-[12px] text-mist/70">Use your own location in Delhi, Lucknow or Navi Mumbai.</span>
           </div>
         </div>
+        <p className="mt-4 text-[12px] leading-snug text-mist/70">
+          Dhundh covers Delhi, Lucknow and Navi Mumbai (including Panvel).
+        </p>
         <div className="mt-6 flex flex-wrap items-center gap-4">
           <span className="mono-label text-[10px] text-mist/70">REAL ROUTER RESULTS</span>
         </div>
         <p className="mt-5 max-w-xl text-[0.82rem] leading-relaxed text-mist/70">
           Delhi, Lucknow and Navi Mumbai, whole cities. Travel times without live traffic. Mapped places only: OpenStreetMap may be
           missing some, and opening hours are not confirmed. Conditions are for the whole area, not for one road; air
-          quality is modelled. Visibility counter is illustrative. Map data © OpenStreetMap contributors.
+          quality is modelled. Visibility counter is illustrative. Map data © OpenStreetMap contributors (ODbL).
+          Airport weather from NOAA Aviation Weather; air quality from Open-Meteo / CAMS.
         </p>
 
         <div className="mt-16 flex flex-col gap-6 border-t border-white/10 pt-8 sm:flex-row sm:items-center sm:justify-between">

@@ -13,6 +13,8 @@ It's "**if I have to stop, where?**"
 
 </div>
 
+Dhundh covers Delhi, Lucknow and Navi Mumbai (including Panvel).
+
 Dhundh (Hindi for *fog*) plans a delivery route **before** the ride, so the rider leaves knowing where they can pull in. It finds the quickest route that never goes further than a set distance without passing a mapped hospital, fuel station or pharmacy.
 
 It has its own routing engine, covers **all of Delhi and Lucknow, and Navi Mumbai including Panvel**, and is built on AWS Lambda.
@@ -255,8 +257,9 @@ Cloud-equivalent times use the median live/local ratio measured on the same trip
 
 | Check | Result |
 |---|---|
-| Backend test suite | **158 tests pass** |
-| Frontend tests | **27 tests pass** |
+| Backend test suite | **160 tests pass** |
+| Frontend tests | **37 tests pass** |
+| Browser tests (Chrome, phone size, real API) | **14 Playwright tests pass** |
 | One route across views (Delhi and Lucknow, rules 0–10, hold on/off, closed place, parking) | **Same route and numbers in every view** |
 | Closed-place search against an independent search | 4,000 random graphs, **0 disagreements** |
 | Closed-place search against brute force | 600 random graphs at 4 limits each, **0 mismatches** |
@@ -407,6 +410,9 @@ py -3.12 -m venv .venv
 
 # Frontend tests (Node 24)
 node --test src/lib/*.test.ts
+
+# Browser tests (Playwright with Chrome against the built site and the real API)
+npx playwright test
 ```
 
 </details>

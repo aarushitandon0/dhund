@@ -11,9 +11,10 @@ export interface LiveHudState {
   accuracyM: number;
   follow: boolean;
   offRoute: boolean;
-  canReplan: boolean;
   arrived: boolean;
   message: string | null;
+  /** False when the Screen Wake Lock API is not available in this browser. */
+  wakeLockSupported: boolean;
 }
 
 interface LiveHudProps {
@@ -22,6 +23,7 @@ interface LiveHudProps {
   onRecentre: () => void;
   onEnd: () => void;
   onReplan: () => void;
+  onRetry: () => void;
 }
 
 /**
@@ -29,19 +31,31 @@ interface LiveHudProps {
  * numbers update from the ride store and the only controls are Re-centre,
  * Plan again from here (when stopped off-route) and End ride.
  */
-export default function LiveHud({ store, live, onRecentre, onEnd, onReplan }: LiveHudProps) {
+export default function LiveHud({ store, live, onRecentre, onEnd, onReplan, onRetry }: LiveHudProps) {
   const nextRef = useRef<HTMLDivElement | null>(null);
   const nextKindRef = useRef<HTMLSpanElement | null>(null);
   const remRef = useRef<HTMLSpanElement | null>(null);
   const arriveRef = useRef<HTMLSpanElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const apply = (s: RideStore['current']) => {
+      if (rootRef.current) {
+        const el = rootRef.current;
+        el.setAttribute('data-remaining-min', String(s.remainingMin));
+        el.setAttribute('data-arrival', s.arrivalClock);
+        el.setAttribute('data-progress', s.progress.toFixed(4));
+        el.setAttribute('data-arrived', s.arrived ? 'true' : 'false');
+        if (s.riderPos) {
+          el.setAttribute('data-rider-lng', s.riderPos[0].toFixed(6));
+          el.setAttribute('data-rider-lat', s.riderPos[1].toFixed(6));
+        }
+      }
       if (statusRef.current) {
         statusRef.current.textContent = s.arrived
-          ? 'Arrived at the drop'
+          ? 'Arrived'
           : live.offRoute
             ? 'Off the planned route'
             : `Remaining ${fmtDist(s.remainingM)} · ${s.remainingMin} min`;
@@ -62,7 +76,7 @@ export default function LiveHud({ store, live, onRecentre, onEnd, onReplan }: Li
           ? 'Delivered'
           : `${fmtDist(s.remainingM)} remaining · ${s.remainingMin} min`;
       }
-      if (arriveRef.current) arriveRef.current.textContent = s.arrived ? '' : `Arrive ${s.arrivalClock}`;
+      if (arriveRef.current) arriveRef.current.textContent = s.arrived ? '' : `Arriving ${s.arrivalClock}`;
       if (progressRef.current) progressRef.current.style.width = `${Math.max(0, Math.min(100, s.progress * 100))}%`;
     };
     apply(store.current);
@@ -70,7 +84,7 @@ export default function LiveHud({ store, live, onRecentre, onEnd, onReplan }: Li
   }, [store, live.offRoute]);
 
   return (
-    <div className="holo relative rounded-xl px-4 py-3">
+    <div ref={rootRef} data-testid="live-hud" className="holo relative rounded-xl px-4 py-3">
       <div className="flex items-center justify-between gap-2">
         <span className="mono-label rounded-full border border-sky/50 bg-sky/10 px-2 py-0.5 text-[10px] text-sky">
           Live ride
@@ -101,34 +115,39 @@ export default function LiveHud({ store, live, onRecentre, onEnd, onReplan }: Li
         <div ref={progressRef} className="h-full rounded-full bg-sky" style={{ width: '0%' }} />
       </div>
 
-      {live.accuracyM > 80 && (
-        <p className="mono-num mt-1.5 text-[11px] text-mist/65">
-          Location is accurate to about {Math.round(live.accuracyM)} m.
-        </p>
+      {live.accuracyM > 100 && (
+        <p className="mono-num mt-1.5 text-[11px] text-mist/65">Location is approximate</p>
       )}
       {live.message && (
-        <p role="status" className="mt-1.5 rounded-lg border border-ember/40 bg-ember/10 px-2.5 py-1.5 text-[12px] leading-snug text-frost">
-          {live.message}
-        </p>
+        <div role="status" className="mt-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-[12px] leading-snug text-frost">
+          <p>{live.message}</p>
+          {!live.arrived &&
+            live.message !== 'Waiting for your location…' &&
+            live.message !== 'Looking for your location…' && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-1.5 rounded-lg border border-sky/60 px-3 text-[13px] font-medium text-sky hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+              style={{ minHeight: 44 }}
+            >
+              Try again
+            </button>
+          )}
+        </div>
       )}
       {live.offRoute && (
         <div className="mt-2 rounded-lg border border-ember/40 bg-ember/10 px-2.5 py-2">
           <p className="text-[12px] leading-snug text-frost">
-            You&rsquo;re off the planned route. Nothing changes by itself.
+            You&rsquo;re off the planned route. Replan from here?
           </p>
           <button
             type="button"
             onClick={onReplan}
-            disabled={!live.canReplan}
-            title={live.canReplan ? undefined : 'Stop first, then plan again from here'}
-            className="mt-1.5 rounded-lg border border-sky/60 bg-sky/10 px-3 text-[13px] font-medium text-sky transition-colors duration-200 hover:bg-sky/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky disabled:cursor-not-allowed disabled:border-white/15 disabled:bg-transparent disabled:text-mist/50"
+            className="mt-1.5 rounded-lg border border-sky/60 bg-sky/10 px-3 text-[13px] font-medium text-sky transition-colors duration-200 hover:bg-sky/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
             style={{ minHeight: 44 }}
           >
-            Plan again from here
+            Replan from here
           </button>
-          {!live.canReplan && (
-            <p className="mt-1 text-[11px] text-mist/70">Stop, then plan again from here.</p>
-          )}
         </div>
       )}
 
@@ -153,6 +172,11 @@ export default function LiveHud({ store, live, onRecentre, onEnd, onReplan }: Li
         </button>
       </div>
 
+      {!live.wakeLockSupported && !live.arrived && (
+        <p className="mt-1.5 text-[11px] leading-snug text-mist/60">
+          Keep your screen on during the ride. Browsers pause location when the screen locks.
+        </p>
+      )}
       <p className="mt-1.5 text-[11px] leading-snug text-mist/60">
         Not turn-by-turn navigation. Your ride position stays in this browser and is never sent or stored.
       </p>

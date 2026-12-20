@@ -52,7 +52,7 @@ export default function CustomerSeesCard({
       data-status={initialStatus}
       data-minutes-left={String(initialMinutes)}
       data-arrival={initial.arrivalClock}
-      className="holo pointer-events-auto w-[218px] rounded-xl px-3.5 py-3 text-frost"
+      className="holo pointer-events-auto w-[244px] rounded-xl px-3.5 py-3 text-frost"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -70,7 +70,7 @@ export default function CustomerSeesCard({
           ×
         </button>
       </div>
-      <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[13px]">
+      <div className="mt-1.5 flex items-baseline justify-between gap-2 whitespace-nowrap text-[12.5px]">
         <span className="text-mist/80">
           <span ref={minutesRef} className="mono-num text-frost">
             {initialMinutes}

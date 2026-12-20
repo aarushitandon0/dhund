@@ -16,7 +16,8 @@ import {
   pathForSelection,
   selectRoute,
 } from '../data/api.ts';
-import { formatClock, formatLimit } from './format.ts';
+import { formatClock12, type TripTimeMode } from './clock.ts';
+import { formatLimit } from './format.ts';
 import { formatVisibilityM } from './fogBands.ts';
 
 function geometryKey(geom: readonly [number, number][]): string {
@@ -76,6 +77,8 @@ export interface TripViewArgs {
   chosenByHand: boolean;
   pickupName: string | null;
   dropName: string | null;
+  /** "demo" keeps the fixed 6:00 AM departure; "live" (the default) departs now. */
+  timeMode?: TripTimeMode;
 }
 
 export interface TripView {
@@ -89,7 +92,12 @@ export interface TripView {
   gapM: number;
   distanceKm: number;
   arrivalMin: number;
+  /** Arrival in India time, e.g. "6:14 PM". */
   arrivalClock: string;
+  /** Departure in India time, e.g. "6:00 AM". */
+  departureClock: string;
+  /** "Demo · departs 6:00 AM" or "Depart now · 5:31 PM". */
+  departureLabel: string;
   held: boolean;
   heldText: string | null;
   chosenByHand: boolean;
@@ -111,6 +119,7 @@ export function computeTripView({
   chosenByHand,
   pickupName,
   dropName,
+  timeMode = 'live',
 }: TripViewArgs): TripView {
   const sel = selectRoute(plan, gapSel);
   const paths = buildPaths(plan);
@@ -137,6 +146,9 @@ export function computeTripView({
   const rec = plan.recommended;
   const held = isHeld(plan, rideActive);
   const arrivalMin = departureMin + sel.route.minutes;
+  const departureClock = formatClock12(departureMin);
+  const departureLabel =
+    timeMode === 'demo' ? `Demo · departs ${departureClock}` : `Depart now · ${departureClock}`;
 
   return {
     pickupName: pickupName ?? 'Pickup',
@@ -147,7 +159,9 @@ export function computeTripView({
     gapM: sel.route.longestGapM,
     distanceKm: sel.route.distanceKm,
     arrivalMin,
-    arrivalClock: formatClock(arrivalMin),
+    arrivalClock: formatClock12(arrivalMin),
+    departureClock,
+    departureLabel,
     held,
     heldText: held ? heldMessage(plan) : null,
     chosenByHand: chosenByHand && !sameRoute(sel.route, recRoute),
@@ -169,6 +183,7 @@ export function tripDataAttrs(view: TripView): Record<string, string> {
     'data-minutes': String(Math.round(view.minutes * 10) / 10),
     'data-gap-m': String(Math.round(view.gapM)),
     'data-arrival': view.arrivalClock,
+    'data-departure-label': view.departureLabel,
     'data-held': view.held ? 'true' : 'false',
     'data-chosen-by-hand': view.chosenByHand ? 'true' : 'false',
     'data-breaks-rule': view.breaksRule ? 'true' : 'false',

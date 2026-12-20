@@ -224,8 +224,11 @@ export type ApiErrorCode =
   | 'timeout'
   | 'unknown';
 
+/** Shown for a trip over the 8 km straight-line limit, a too_far reply, or a 503/504 timeout. */
+export const TOO_LONG_MESSAGE = 'This trip is too long to plan. Try a pickup and drop closer together.';
+
 const FALLBACK_MESSAGE: Record<ApiErrorCode, string> = {
-  too_far: 'This trip is longer than Dhundh plans for now.',
+  too_far: TOO_LONG_MESSAGE,
   outside_area: 'That point is outside the city. Pick a place inside the city.',
   no_road_nearby:
     'This place is more than 300 m from a mapped road, so Dhundh can\'t plan from it. Pick another place or set it on the map.',
@@ -234,7 +237,7 @@ const FALLBACK_MESSAGE: Record<ApiErrorCode, string> = {
   no_route: 'No mapped road route connects those two points. Try a different pair of places.',
   internal: 'The router hit an unexpected problem. Try again in a moment.',
   network: 'Could not reach the Dhundh API. Check your connection and try again.',
-  timeout: 'The router took too long to answer. Try again.',
+  timeout: TOO_LONG_MESSAGE,
   unknown: 'Something went wrong while planning. Try again.',
 };
 
@@ -252,12 +255,14 @@ export class ApiError extends Error {
 export function toApiError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
   if (e instanceof DOMException && e.name === 'AbortError') {
-    return new ApiError('timeout');
+    return new ApiError('timeout', TOO_LONG_MESSAGE);
   }
   return new ApiError('network');
 }
 
 function errorFromBody(status: number, body: unknown): ApiError {
+  // API Gateway answers 503 or 504 when the router times out on a long trip.
+  if (status === 503 || status === 504) return new ApiError('too_far', TOO_LONG_MESSAGE, status);
   const obj = (body ?? {}) as { error?: string; message?: string };
   const code = (obj.error ?? 'unknown') as ApiErrorCode;
   const known: ApiErrorCode[] = [
@@ -294,8 +299,9 @@ async function fetchJson<T>(path: string, init: RequestInit, timeoutMs = TIMEOUT
     res = await fetch(`${API_URL}${path}`, { ...init, signal: ctrl.signal });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') {
-      throw new ApiError('timeout');
+      throw new ApiError('timeout', TOO_LONG_MESSAGE);
     }
+    // offline, DNS or CORS failure: the only case that says "Can't reach the route planner"
     throw new ApiError('network');
   } finally {
     window.clearTimeout(timer);
@@ -354,6 +360,10 @@ export interface WireConditions {
   visibility_m: number | null;
   at_least: boolean | null;
   weather: string | null;
+  /** Added later; missing on older deployments. */
+  temperature_c?: number | null;
+  dewpoint_c?: number | null;
+  humidity_pct?: number | null;
 }
 
 /** GET /conditions (measured airport visibility; null fields on upstream failure). */

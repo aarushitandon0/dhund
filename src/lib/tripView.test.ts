@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AppPlan, PlanOption, PlanRoute } from '../data/api.ts';
 import { selectRoute } from '../data/api.ts';
+import { formatClock12 } from './clock.ts';
 import { computeTripView, heldMessage, isHeld, recommendedSelection, sameRoute, tripDataAttrs } from './tripView.ts';
 
 function route(minutes: number, gapM: number, geometry: [number, number][]): PlanRoute {
@@ -131,9 +132,7 @@ test('every rule selects its recommended route and one set of numbers', () => {
     const picked = selectRoute(plan, sel);
     assert.equal(view.minutes, picked.route.minutes);
     assert.equal(view.gapM, picked.route.longestGapM);
-    assert.equal(view.arrivalClock, `${Math.floor((360 + picked.route.minutes) / 60)}:${String(
-      Math.round(360 + picked.route.minutes) % 60,
-    ).padStart(2, '0')}`);
+    assert.equal(view.arrivalClock, formatClock12(360 + picked.route.minutes));
     assert.equal(view.chosenByHand, false);
     assert.equal(view.breaksRule, false);
     assert.equal(view.differsFromRecommended, false);

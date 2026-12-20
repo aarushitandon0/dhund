@@ -43,7 +43,7 @@ from dhundh import report_store  # noqa: E402
 from dhundh.buildinfo import compute_build_id  # noqa: E402
 from dhundh.cities import CITY_IDS, CONDITION_CITIES, LOCAL_CITY_DIRS  # noqa: E402
 from dhundh.graph import load_graph  # noqa: E402
-from dhundh.metar import parse_metar_raw  # noqa: E402
+from dhundh.metar import humidity_from_temp_dewpoint, parse_metar_raw  # noqa: E402
 from dhundh.plan import (  # noqa: E402
     InvalidInputError,
     PlanError,
@@ -306,7 +306,34 @@ def _null_conditions():
         "visibility_m": None,
         "at_least": None,
         "weather": None,
+        "temperature_c": None,
+        "dewpoint_c": None,
+        "humidity_pct": None,
     }
+
+
+def _number(value):
+    """A finite number from the AWC reply, or None (booleans are not numbers)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(float(value)):
+        return None
+    return float(value)
+
+
+_WX_WORDS = {"FG": "fog", "BR": "mist", "HZ": "haze", "FU": "smoke"}
+
+
+def _weather_from_wx_string(wx):
+    """Fallback plain-words weather from the AWC wxString code (e.g. "-FG", "FU")."""
+    if not isinstance(wx, str):
+        return None
+    for tok in wx.upper().split():
+        tok = tok.lstrip("+-").replace("VC", "")
+        for code in ("FG", "BR", "HZ", "FU"):
+            if tok.endswith(code):
+                return _WX_WORDS[code]
+    return None
 
 
 def _observed_iso(item):
@@ -356,6 +383,10 @@ def _fetch_conditions(city):
         return _null_conditions()
     observed_at, item = best
     visibility_m, at_least, weather = parse_metar_raw(item.get("rawOb"))
+    if weather is None:
+        weather = _weather_from_wx_string(item.get("wxString"))
+    temp_c = _number(item.get("temp"))
+    dewp_c = _number(item.get("dewp"))
     return {
         "station": station,
         "station_name": station_name,
@@ -363,6 +394,9 @@ def _fetch_conditions(city):
         "visibility_m": visibility_m,
         "at_least": at_least,
         "weather": weather,
+        "temperature_c": temp_c,
+        "dewpoint_c": dewp_c,
+        "humidity_pct": humidity_from_temp_dewpoint(temp_c, dewp_c),
     }
 
 

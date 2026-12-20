@@ -7,6 +7,7 @@ import pauseHistoryRaw from '../../data/pause_history.json';
 import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import type { FieldValue } from './PlaceField';
 import { FOG_BANDS, formatBandLimit, type FogBandLimits } from '../../lib/fogBands';
+import { formatIstIso, type TripTimeMode } from '../../lib/clock';
 import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 
 const STEPS = [0, 2, 4, 6, 8, 10] as const;
@@ -51,18 +52,6 @@ function formatVisibility(m: number): string {
     return `${km} km`;
   }
   return `${Math.round(m)} m`;
-}
-
-/** ISO timestamp -> "6:30 PM" in India Standard Time. */
-function istClock(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '';
-  const ist = new Date(ms + (5 * 60 + 30) * 60 * 1000);
-  const h24 = ist.getUTCHours();
-  const m = ist.getUTCMinutes();
-  const suffix = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
 interface FleetLimit {
@@ -122,6 +111,7 @@ export default function DeliveryAppsPanel({
   pickup,
   drop,
   departureMin,
+  timeMode,
   plan,
   loading,
   error,
@@ -139,6 +129,7 @@ export default function DeliveryAppsPanel({
   pickup: FieldValue | null;
   drop: FieldValue | null;
   departureMin: number;
+  timeMode: TripTimeMode;
   plan: AppPlan | null;
   loading: boolean;
   error: ApiError | null;
@@ -172,6 +163,7 @@ export default function DeliveryAppsPanel({
         chosenByHand,
         pickupName: pickup?.name ?? null,
         dropName: drop?.name ?? null,
+        timeMode,
       })
     : null;
   const selected = plan ? selectRoute(plan, gapSel) : null;
@@ -250,7 +242,7 @@ export default function DeliveryAppsPanel({
               ) : (
                 <p className="text-frost">
                   Now: {formatVisibility(dispatch.visibility_m)} at {dispatch.station_name},{' '}
-                  {istClock(dispatch.observed_at)}.{' '}
+                  {formatIstIso(dispatch.observed_at) ?? ''}.{' '}
                   {dispatch.status === 'hold' ? 'New orders would be held.' : 'New orders can go out.'}
                 </p>
               )
@@ -311,7 +303,7 @@ export default function DeliveryAppsPanel({
                     onFogBandLimits((prev) => ({ ...prev, [b.id]: next }));
                   }}
                   className="rounded-lg border border-white/12 bg-night/70 px-2.5 text-[13px] text-frost outline-none focus:border-sky/60"
-                  style={{ minHeight: 40 }}
+                  style={{ minHeight: 44 }}
                 >
                   <option value="none">No limit</option>
                   {options.map((m) => (
@@ -348,7 +340,7 @@ export default function DeliveryAppsPanel({
             if (v !== undefined) onExtraMinutes(v);
           }}
           className="gap-slider mt-2 w-full"
-          style={{ ['--fill' as string]: `${(stepIndex / (STEPS.length - 1)) * 100}%` }}
+          style={{ ['--fill' as string]: `${(stepIndex / (STEPS.length - 1)) * 100}%`, minHeight: 44 }}
         />
         <div className="mt-1 grid grid-cols-6 gap-1.5">
           {STEPS.map((s) => (
@@ -495,7 +487,10 @@ export default function DeliveryAppsPanel({
       </section>
 
       <details className="rounded-xl border border-white/8 bg-white/[0.02] px-3.5 py-3">
-        <summary className="cursor-pointer text-[14px] font-medium text-frost focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky">
+        <summary
+          className="flex cursor-pointer items-center text-[14px] font-medium text-frost focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+          style={{ minHeight: 44 }}
+        >
           See the API call
         </summary>
         <div className="mt-2.5 flex flex-col gap-2">

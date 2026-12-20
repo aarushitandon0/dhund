@@ -8,6 +8,7 @@ as visibility. Weather words come only from FG, BR, HZ and FU (with prefixes).
 
 from __future__ import annotations
 
+import math
 import re
 
 _WIND_RE = re.compile(r"^(?:\d{3}|VRB)\d{2,3}(?:G\d{2,3})?(?:KT|MPS)$")
@@ -61,3 +62,20 @@ def parse_metar_raw(raw):
             weather = _WEATHER_WORDS[wm.group(1)]
             break
     return visibility_m, at_least, weather
+
+
+def humidity_from_temp_dewpoint(temp_c, dewpoint_c):
+    """Relative humidity (%) from temperature and dew point in degrees C (Magnus formula).
+
+    Returns a whole percent clamped to 0..100, or None when either value is missing.
+    """
+    for v in (temp_c, dewpoint_c):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return None
+    if temp_c < -80 or temp_c > 60 or dewpoint_c < -100 or dewpoint_c > 60:
+        return None
+    if dewpoint_c > temp_c + 0.5:
+        return 100
+    a, b = 17.625, 243.04
+    rh = 100.0 * math.exp((a * dewpoint_c) / (b + dewpoint_c) - (a * temp_c) / (b + temp_c))
+    return int(max(0, min(100, round(rh))))

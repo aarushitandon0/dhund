@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AppPlan, GapSelection } from '../../data/api';
 import { selectRoute } from '../../data/api';
-import { formatClock, formatGap, formatMinutes } from '../../data/dhundh';
+import { formatGap, formatMinutes } from '../../data/dhundh';
+import { formatClock12, type TripTimeMode } from '../../lib/clock';
 import { placeLabel } from '../../lib/placeName';
 import type { RideSnapshot, RideStore } from '../../lib/rideStore';
 import { computeTripView, tripDataAttrs } from '../../lib/tripView';
@@ -50,16 +51,6 @@ function StatusBar({ time = '5:51' }: { time?: string }) {
   );
 }
 
-/** "6:00 AM" from minutes after midnight. */
-function clock12(minutesAfterMidnight: number): string {
-  const total = Math.round(minutesAfterMidnight);
-  const h24 = Math.floor(total / 60) % 24;
-  const m = total % 60;
-  const suffix = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
-}
-
 /**
  * Rider view. Before a ride starts it shows "Ready to leave" with the route
  * summary and does not move. During a ride it reads the same ride store as
@@ -69,6 +60,7 @@ export function RiderPhone({
   plan,
   gapSel,
   departureMin,
+  timeMode,
   ride,
   pickupName,
   dropName,
@@ -78,6 +70,7 @@ export function RiderPhone({
   plan: AppPlan;
   gapSel: GapSelection;
   departureMin: number;
+  timeMode: TripTimeMode;
   ride?: RideLink;
   pickupName?: string | null;
   dropName?: string | null;
@@ -101,8 +94,9 @@ export function RiderPhone({
         chosenByHand,
         pickupName: pickupName ?? null,
         dropName: dropName ?? null,
+        timeMode,
       }),
-    [plan, gapSel, departureMin, active, pickupName, dropName, deliveryExtra, chosenByHand],
+    [plan, gapSel, departureMin, active, pickupName, dropName, deliveryExtra, chosenByHand, timeMode],
   );
 
   const distRef = useRef<HTMLSpanElement | null>(null);
@@ -112,10 +106,21 @@ export function RiderPhone({
   const remainingRef = useRef<HTMLSpanElement | null>(null);
   const gapRef = useRef<HTMLSpanElement | null>(null);
   const pctRef = useRef<HTMLSpanElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!ride?.active) return;
     const apply = (s: RideSnapshot) => {
+      if (rootRef.current) {
+        const el = rootRef.current;
+        el.setAttribute('data-arrival-live', s.arrivalClock);
+        el.setAttribute('data-minutes-left', String(s.arrived ? 0 : Math.max(0, Math.round(s.remainingMin))));
+        el.setAttribute('data-arrived', s.arrived ? 'true' : 'false');
+        if (s.riderPos) {
+          el.setAttribute('data-rider-lng', s.riderPos[0].toFixed(6));
+          el.setAttribute('data-rider-lat', s.riderPos[1].toFixed(6));
+        }
+      }
       const dist = s.nextStopDistM ?? 0;
       if (distRef.current) distRef.current.textContent = String(dist);
       if (stopRef.current) {
@@ -158,8 +163,8 @@ export function RiderPhone({
       }
       dataAttrs={{ 'data-view': 'rider', 'data-ride-state': active ? 'active' : 'ready', ...tripDataAttrs(view) }}
     >
-      <div className="flex h-full flex-col bg-night text-frost">
-        <StatusBar time={clock12(departureMin)} />
+      <div ref={rootRef} className="flex h-full flex-col bg-night text-frost">
+        <StatusBar time={formatClock12(departureMin)} />
         <div className="flex flex-1 flex-col px-5 pb-6 pt-8">
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Rider view</span>
@@ -203,8 +208,11 @@ export function RiderPhone({
               ) : (
                 <div className="mt-6">
                   <div className="flex items-baseline justify-between">
-                    <span className="mono-label text-[11px] text-mist/70">Arriving {formatClock(arrival)}</span>
+                    <span className="mono-label text-[11px] text-mist/70">Arriving {formatClock12(arrival)}</span>
                     <span className="mono-num text-[13px] text-sky">{formatMinutes(route.minutes)}</span>
+                  </div>
+                  <div className="mono-num mt-1 text-[11px] text-mist/65" data-testid="rider-departure">
+                    {view.departureLabel}
                   </div>
                 </div>
               )}
@@ -254,7 +262,7 @@ export function RiderPhone({
                 </div>
                 <div className="mt-3 flex items-baseline justify-between">
                   <span className="mono-label text-[11px] text-mist/70">
-                    Arriving {snap?.arrivalClock || formatClock(arrival)}
+                    Arriving {snap?.arrivalClock || formatClock12(arrival)}
                   </span>
                   <span ref={remainingRef} className="mono-num text-[13px] text-sky">
                     {formatMinutes(snap?.remainingMin ?? route.minutes)} left
@@ -278,6 +286,7 @@ export function CustomerPhone({
   plan,
   gapSel,
   departureMin,
+  timeMode,
   onDeparture,
   ride,
   dropName,
@@ -288,6 +297,7 @@ export function CustomerPhone({
   plan: AppPlan;
   gapSel: GapSelection;
   departureMin: number;
+  timeMode: TripTimeMode;
   onDeparture: (min: number) => void;
   ride?: RideLink;
   dropName?: string | null;
@@ -319,35 +329,51 @@ export function CustomerPhone({
         chosenByHand,
         pickupName: pickupName ?? null,
         dropName: dropName ?? null,
+        timeMode,
       }),
-    [plan, gapSel, departureMin, active, dropName, pickupName, deliveryExtra, chosenByHand],
+    [plan, gapSel, departureMin, active, dropName, pickupName, deliveryExtra, chosenByHand, timeMode],
   );
   const held = view.held;
 
   const awayRef = useRef<HTMLSpanElement | null>(null);
   const arrivalLiveRef = useRef<HTMLSpanElement | null>(null);
+  const statusTextRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const isLiveTime = timeMode === 'live';
   useEffect(() => {
     if (!ride?.active) return;
     const apply = (s: RideSnapshot) => {
       const away = s.arrived ? 0 : Math.max(0, Math.round(s.remainingMin));
+      if (statusTextRef.current) {
+        statusTextRef.current.textContent = s.arrived ? 'Arrived' : 'On the way';
+      }
       if (awayRef.current) {
         awayRef.current.textContent = s.arrived ? 'Rider has arrived' : `Rider is ${away} min away`;
       }
       if (arrivalLiveRef.current) arrivalLiveRef.current.textContent = `Arriving ${s.arrivalClock}`;
+      const status = s.arrived ? 'arrived' : 'on-the-way';
+      rootRef.current?.setAttribute('data-ride-status', status);
+      rootRef.current?.setAttribute('data-arrival-live', s.arrivalClock);
+      rootRef.current?.setAttribute('data-minutes-left', String(away));
+      if (s.riderPos) {
+        rootRef.current?.setAttribute('data-rider-lng', s.riderPos[0].toFixed(6));
+        rootRef.current?.setAttribute('data-rider-lat', s.riderPos[1].toFixed(6));
+      }
     };
     apply(ride.store.current);
     return ride.store.subscribe(apply);
   }, [ride?.active, ride?.store]);
 
   const snap = ride?.store.current ?? null;
+  const liveStatus = active ? (snap?.arrived ? 'arrived' : 'on-the-way') : delivered ? 'arrived' : 'not-left';
 
   return (
     <PhoneFrame
       label="Customer view phone mock-up"
       dataAttrs={{ 'data-view': 'customer', ...tripDataAttrs(view) }}
     >
-      <div className="flex h-full flex-col bg-night text-frost">
-        <StatusBar time={clock12(departureMin)} />
+      <div ref={rootRef} className="flex h-full flex-col bg-night text-frost" data-ride-status={liveStatus}>
+        <StatusBar time={formatClock12(departureMin)} />
         <div className="flex flex-1 flex-col px-5 pb-6 pt-8">
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Customer view</span>
@@ -357,35 +383,119 @@ export function CustomerPhone({
               }`}
             >
               {delivered
-                ? 'Delivered'
+                ? isLiveTime
+                  ? 'Arrived'
+                  : 'Delivered'
                 : active
                   ? liveKind
                     ? 'Live ride running'
                     : 'Simulated ride running'
                   : held
                     ? 'Orders paused'
-                    : 'Live plan'}
+                    : isLiveTime
+                      ? 'Live plan'
+                      : 'Demo plan'}
             </span>
           </div>
 
-          <label className="mt-4 flex items-center justify-between gap-2 text-[13px] text-mist/80">
-            <span className="mono-label text-[12px]">Departure</span>
-            <input
-              type="time"
-              aria-label="Departure time"
-              value={`${hh}:${mm}`}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (!/^\d{2}:\d{2}$/.test(v)) return;
-                const [h, m] = v.split(':').map(Number);
-                onDeparture(((h % 24) * 60 + m) % 1440);
-              }}
-              className="rounded-md border border-white/15 bg-night/70 px-2 py-1 text-[14px] text-frost outline-none focus:border-sky/60"
-              style={{ minHeight: 44 }}
-            />
-          </label>
+          {timeMode === 'demo' && (
+            <label className="mt-4 flex items-center justify-between gap-2 text-[13px] text-mist/80">
+              <span className="mono-label text-[12px]">Departure</span>
+              <input
+                type="time"
+                aria-label="Departure time"
+                value={`${hh}:${mm}`}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (!/^\d{2}:\d{2}$/.test(v)) return;
+                  const [h, m] = v.split(':').map(Number);
+                  onDeparture(((h % 24) * 60 + m) % 1440);
+                }}
+                className="rounded-md border border-white/15 bg-night/70 px-2 py-1 text-[14px] text-frost outline-none focus:border-sky/60"
+                style={{ minHeight: 44 }}
+              />
+            </label>
+          )}
 
-          {delivered ? (
+          {isLiveTime ? (
+            active ? (
+              <div className="mt-auto">
+                <div className="mono-label text-[12px] text-mist/75">Status</div>
+                <div
+                  ref={statusTextRef}
+                  data-testid="customer-status"
+                  className="mono-num mt-2 text-[2.6rem] font-medium leading-none tracking-[-0.03em] text-frost"
+                >
+                  {snap?.arrived ? 'Arrived' : 'On the way'}
+                </div>
+                <div className="mono-num mt-3 text-[1.35rem] leading-tight text-sky">
+                  <span ref={arrivalLiveRef}>Arriving {snap?.arrivalClock || formatClock12(arrival)}</span>
+                </div>
+                <p className="mono-num mt-1.5 text-[13px] text-mist/80">
+                  <span ref={awayRef}>
+                    {snap?.arrived
+                      ? 'Rider has arrived'
+                      : `Rider is ${Math.max(0, Math.round(snap?.remainingMin ?? route.minutes))} min away`}
+                  </span>
+                </p>
+                <p className="mt-3 text-[15px] leading-snug text-frost">
+                  {diffMin > 0 ? (
+                    <>
+                      <span className="mono-num text-sky">{diffLabel}</span> for a route with more places to stop.
+                    </>
+                  ) : (
+                    <>Fastest route — the quickest way on the map.</>
+                  )}
+                </p>
+              </div>
+            ) : held ? (
+              <div className="mt-auto">
+                <div className="mono-label text-[12px] text-mist/75">Status</div>
+                <div className="mono-num mt-2 text-[2.1rem] font-medium leading-tight tracking-[-0.02em] text-ember">
+                  Orders paused
+                </div>
+                <p role="status" className="mt-3 text-[15px] leading-snug text-frost">
+                  {view.heldText}
+                </p>
+              </div>
+            ) : delivered ? (
+              <div className="mt-auto">
+                <div className="mono-label text-[12px] text-mist/75">Status</div>
+                <div
+                  data-testid="customer-status"
+                  className="mono-num mt-2 text-[2.6rem] font-medium leading-none tracking-[-0.03em] text-frost"
+                >
+                  Arrived
+                </div>
+                <p className="mt-3 text-[15px] leading-snug text-frost">
+                  Arrived at {dropName ?? 'the drop'}. This ride has ended.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-auto">
+                <div className="mono-label text-[12px] text-mist/75">Status</div>
+                <div
+                  data-testid="customer-status"
+                  className="mono-num mt-2 text-[2.1rem] font-medium leading-tight tracking-[-0.02em] text-frost"
+                >
+                  Rider hasn&rsquo;t left yet
+                </div>
+                <div className="mono-num mt-3 text-[1.35rem] leading-tight text-sky">
+                  Arriving {formatClock12(arrival)}
+                </div>
+                <p className="mt-1.5 text-[13px] leading-snug text-mist/80">if the rider leaves now</p>
+                <p className="mt-3 text-[15px] leading-snug text-frost">
+                  {diffMin > 0 ? (
+                    <>
+                      <span className="mono-num text-sky">{diffLabel}</span> for a route with more places to stop.
+                    </>
+                  ) : (
+                    <>Fastest route — the quickest way on the map.</>
+                  )}
+                </p>
+              </div>
+            )
+          ) : delivered ? (
             <div className="mt-auto">
               <div className="mono-label text-[12px] text-mist/75">Status</div>
               <div className="mono-num mt-2 text-[2.6rem] font-medium leading-none tracking-[-0.03em] text-frost">
@@ -404,7 +514,7 @@ export function CustomerPhone({
                 </span>
               </div>
               <div className="mono-num mt-2 text-[1.35rem] leading-tight text-sky">
-                <span ref={arrivalLiveRef}>Arriving {snap?.arrivalClock || formatClock(arrival)}</span>
+                <span ref={arrivalLiveRef}>Arriving {snap?.arrivalClock || formatClock12(arrival)}</span>
               </div>
               <p className="mt-3 text-[15px] leading-snug text-frost">
                 {diffMin > 0 ? (
@@ -429,8 +539,8 @@ export function CustomerPhone({
           ) : (
             <div className="mt-auto">
               <div className="mono-label text-[12px] text-mist/75">Arriving</div>
-              <div className="mono-num mt-2 text-[4.2rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
-                {formatClock(arrival)}
+              <div className="mono-num mt-2 whitespace-nowrap text-[3.05rem] font-medium leading-[0.95] tracking-[-0.04em] text-frost">
+                {formatClock12(arrival)}
               </div>
               <p className="mt-4 text-[15px] leading-snug text-frost">
                 {diffMin > 0 ? (
@@ -441,6 +551,9 @@ export function CustomerPhone({
                   <>Fastest route — the quickest way on the map.</>
                 )}
               </p>
+              <div className="mono-num mt-2 text-[11px] text-mist/65" data-testid="customer-departure">
+                {view.departureLabel}
+              </div>
             </div>
           )}
 
@@ -462,7 +575,9 @@ export function CustomerPhone({
           <p className="mt-4 text-[12px] leading-relaxed text-mist/70">
             {held
               ? 'New orders are paused until visibility improves. No arrival time is shown while held.'
-              : `Arrival = departure + route time. Stops: ${plan.definitionLabel}.`}
+              : isLiveTime
+                ? `Arrival = now + route time, India time. Stops: ${plan.definitionLabel}.`
+                : `Arrival = departure + route time. Stops: ${plan.definitionLabel}.`}
           </p>
         </div>
       </div>

@@ -96,6 +96,9 @@ def test_conditions_success_and_cache(monkeypatch):
                         {
                             "icaoId": "VILK",
                             "obsTime": 1797597000,
+                            "temp": 17,
+                            "dewp": 5,
+                            "wxString": "HZ",
                             "rawOb": "VILK 160830Z 29004KT 2500 HZ NSC 17/05 Q1019 NOSIG",
                         }
                     ]
@@ -115,6 +118,9 @@ def test_conditions_success_and_cache(monkeypatch):
         "visibility_m": 2500,
         "at_least": False,
         "weather": "haze",
+        "temperature_c": 17.0,
+        "dewpoint_c": 5.0,
+        "humidity_pct": 45,
     }
     assert len(calls) == 1  # second call served from the 10-minute cache
     url, ua, timeout = calls[0]
@@ -204,3 +210,42 @@ def test_health_lists_conditions_feature():
     res = lambda_app.handler(_event("/health"), None)
     assert res["statusCode"] == 200
     assert "conditions" in _body(res)["features"]
+
+
+def test_humidity_from_temp_and_dewpoint():
+    from dhundh.metar import humidity_from_temp_dewpoint
+
+    # Mumbai example: 30 C, dew point 18 C -> 49%
+    assert humidity_from_temp_dewpoint(30, 18) == 49
+    # Saturated air: dew point equals temperature -> 100%
+    assert humidity_from_temp_dewpoint(20, 20) == 100
+    # Dry air
+    assert humidity_from_temp_dewpoint(30, 5) == 21
+    # Missing or odd values never invent a number
+    assert humidity_from_temp_dewpoint(None, 18) is None
+    assert humidity_from_temp_dewpoint(30, None) is None
+    assert humidity_from_temp_dewpoint(True, 18) is None
+    assert humidity_from_temp_dewpoint(float("nan"), 18) is None
+    assert humidity_from_temp_dewpoint(999, 18) is None
+
+
+def test_conditions_without_temperature_fields_returns_nulls(monkeypatch):
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):
+            return json.dumps(
+                [{"icaoId": "VABB", "obsTime": 1797597000, "wxString": "FU", "rawOb": "VABB 160830Z 29004KT 2800 NSC 30/18 Q1013"}]
+            ).encode()
+
+    monkeypatch.setattr(lambda_app.urllib.request, "urlopen", lambda *a, **k: Resp())
+    res = lambda_app.handler(_event("/conditions", query={"city": "navi_mumbai"}), None)
+    body = _body(res)
+    assert body["weather"] == "smoke"  # wxString fallback when raw has no weather token
+    assert body["temperature_c"] is None
+    assert body["dewpoint_c"] is None
+    assert body["humidity_pct"] is None

@@ -190,7 +190,7 @@ export default function RideHud({
         ref={toastRef}
         role="status"
         aria-live="polite"
-        className="pointer-events-none absolute left-1/2 top-full mt-2 -translate-x-1/2 whitespace-nowrap rounded-full border border-ember/50 bg-night/90 px-3 py-1 text-[13px] text-ember opacity-0 transition-opacity duration-200"
+        className="pointer-events-none absolute left-0 top-full mt-2 whitespace-nowrap rounded-full border border-ember/50 bg-night/90 px-3 py-1 text-[13px] text-ember opacity-0 transition-opacity duration-200 md:left-1/2 md:-translate-x-1/2"
       />
     </div>
   );

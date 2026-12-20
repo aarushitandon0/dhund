@@ -20,8 +20,10 @@ export interface RideSnapshot {
   toast: string | null;
   totalMinutes: number;
   longestGapM: number;
-  /** Departure time + route minutes, e.g. "6:13". */
+  /** Arrival time in India time, e.g. "5:45 PM". */
   arrivalClock: string;
+  /** Rider marker position [lng, lat] on the map (snapped to the route in live mode). */
+  riderPos: [number, number] | null;
 }
 
 export const EMPTY_RIDE: RideSnapshot = {
@@ -38,6 +40,7 @@ export const EMPTY_RIDE: RideSnapshot = {
   totalMinutes: 0,
   longestGapM: 0,
   arrivalClock: '',
+  riderPos: null,
 };
 
 export interface RideStore {

@@ -150,3 +150,11 @@ export function boundsOf(coords: LngLat[]): [[number, number], [number, number]]
     [maxLng, maxLat],
   ];
 }
+
+/** The straight-line trip limit the API and the frontend share: 8 km. */
+export const MAX_TRIP_M = 8000;
+
+/** True when the straight-line distance between two points is over the trip limit. */
+export function isTooFar(a: LngLat, b: LngLat, maxTripM = MAX_TRIP_M): boolean {
+  return haversine(a, b) > maxTripM;
+}

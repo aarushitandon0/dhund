@@ -49,6 +49,8 @@ interface PlaceFieldProps {
   onUseLocation?: () => void;
   geoBusy?: boolean;
   geoMsg?: string | null;
+  /** Shown as a Try again button next to geoMsg (timeout or unavailable). */
+  onGeoRetry?: (() => void) | null;
 }
 
 function placeToSuggestion(p: PlaceEntry): Suggestion {
@@ -76,6 +78,7 @@ export default function PlaceField({
   onUseLocation,
   geoBusy = false,
   geoMsg = null,
+  onGeoRetry = null,
 }: PlaceFieldProps) {
   const listId = useId();
   const [query, setQuery] = useState(value?.name ?? '');
@@ -328,7 +331,7 @@ export default function PlaceField({
                     onArm();
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-sky/60 px-2.5 py-1 text-[13px] text-sky hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-                  style={{ minHeight: 36 }}
+                  style={{ minHeight: 44 }}
                 >
                   <PinIcon />
                   Set on map
@@ -397,9 +400,19 @@ export default function PlaceField({
         </p>
       )}
       {geoMsg && (
-        <p role="status" className="mt-1.5 ml-6.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[13px] leading-snug text-mist">
-          {geoMsg}
-        </p>
+        <div role="status" className="mt-1.5 ml-6.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[13px] leading-snug text-mist">
+          <p>{geoMsg}</p>
+          {onGeoRetry && (
+            <button
+              type="button"
+              onClick={onGeoRetry}
+              className="mt-1.5 rounded-lg border border-sky/60 px-3 text-[13px] font-medium text-sky hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
+              style={{ minHeight: 44 }}
+            >
+              Try again
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

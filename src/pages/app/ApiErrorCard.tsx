@@ -1,10 +1,11 @@
 import { apiBaseUrl, type ApiError } from '../../data/api';
 
-/** True when the router could not be reached at all (not a bad trip or a no-route reply). */
+/**
+ * True only for a real network failure (offline, DNS, CORS). A trip that is
+ * too long, a 503/504 timeout or any router reply shows its own message instead.
+ */
 export function isUnreachable(e: ApiError): boolean {
-  if (e.code === 'network' || e.code === 'timeout') return true;
-  if (e.status === null) return true;
-  return e.status === 404 || e.status >= 500;
+  return e.code === 'network';
 }
 
 /**

@@ -221,3 +221,52 @@ export function stopKindLabel(kind: string): string {
   if (kind === 'pharmacy') return 'pharmacy';
   return kind;
 }
+
+/** Distance left along the route (metres) from an along-route position. */
+export function remainingAlongRoute(line: RideLine, alongM: number): number {
+  const total = Math.max(0, line.total);
+  return Math.max(0, total - Math.max(0, Math.min(total, alongM)));
+}
+
+/**
+ * Minutes left from the route's own speed model for the remaining part:
+ * the route's minutes are spread evenly over its distance.
+ */
+export function minutesForDistance(totalMinutes: number, remainingM: number, totalM: number): number {
+  if (!(totalM > 0) || !(totalMinutes > 0)) return 0;
+  const left = Math.max(0, Math.min(totalM, remainingM));
+  return totalMinutes * (left / totalM);
+}
+
+/** Off-route rule for live rides: more than 60 m from the route, 3 readings in a row. */
+export const OFF_ROUTE_M = 60;
+export const OFF_ROUTE_READINGS = 3;
+/** Within this many metres of the drop counts as arrived. */
+export const ARRIVAL_M = 40;
+/** Accuracy worse than this shows "Location is approximate". */
+export const POOR_ACCURACY_M = 100;
+
+/** True when a live reading is more than 60 m from the planned route. */
+export function beyondRoute(distanceM: number): boolean {
+  return Number.isFinite(distanceM) && distanceM > OFF_ROUTE_M;
+}
+
+/** Next off-route streak after one reading, and whether it means off the route. */
+export function offRouteStreak(
+  streak: number,
+  distanceM: number,
+  accuracyM: number,
+): { streak: number; offRoute: boolean } {
+  // A very poor fix is not proof of being off the route.
+  const beyond = accuracyM <= POOR_ACCURACY_M && beyondRoute(distanceM);
+  const next = beyond ? streak + 1 : 0;
+  return { streak: next, offRoute: next >= OFF_ROUTE_READINGS };
+}
+
+/** Arrived: within 40 m of the drop. */
+export function arrivedAtDrop(distanceToDropM: number, remainingAlongM: number): boolean {
+  return (
+    (Number.isFinite(distanceToDropM) && distanceToDropM <= ARRIVAL_M) ||
+    (Number.isFinite(remainingAlongM) && remainingAlongM <= ARRIVAL_M)
+  );
+}

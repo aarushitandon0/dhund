@@ -120,7 +120,7 @@ export default function PlaceCard({
             aria-expanded={reporting}
             onClick={() => setReporting((v) => !v)}
             className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/50 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-            style={{ minHeight: 36 }}
+            style={{ minHeight: 44 }}
           >
             Report
           </button>
@@ -141,7 +141,7 @@ export default function PlaceCard({
                     onReport({ id: place.id, name: place.name, coord: place.coord }, value);
                   }}
                   className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-frost transition-colors duration-200 hover:border-sky/60 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-                  style={{ minHeight: 36 }}
+                  style={{ minHeight: 44 }}
                 >
                   {label}
                 </button>

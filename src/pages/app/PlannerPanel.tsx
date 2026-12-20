@@ -10,7 +10,8 @@ import {
   pathForSelection,
   selectRoute,
 } from '../../data/api';
-import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
+import { formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
+import { formatClock12, type TripTimeMode } from '../../lib/clock';
 import { isUnnamedPlace, placeLabel } from '../../lib/placeName';
 import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
@@ -38,7 +39,7 @@ export type { PlannerDisplay };
 const fmtFastestGap = (d: PlannerDisplay) => formatGap(d.fastestGap);
 const fmtDhundhGap = (d: PlannerDisplay) => formatGap(d.dhundhGap);
 const fmtExtra = (d: PlannerDisplay) => `+${formatMinutes(d.extraMin)}`;
-const fmtArrival = (d: PlannerDisplay) => formatClock(d.arrivalMin);
+const fmtArrival = (d: PlannerDisplay) => formatClock12(d.arrivalMin);
 
 const INFEASIBLE_TOOLTIP = 'No route meets this limit on the mapped data.';
 
@@ -53,6 +54,7 @@ interface PlannerPanelProps {
   onUseLocation: () => void;
   geoBusy: boolean;
   geoMsg: string | null;
+  onGeoRetry?: (() => void) | null;
   onSwap: () => void;
   gapSel: GapSelection;
   onGapSel: (g: GapSelection) => void;
@@ -76,6 +78,9 @@ interface PlannerPanelProps {
   onRetry: () => void;
   display: DisplayStore;
   departureMin: number;
+  /** "Demo · departs 6:00 AM" or "Depart now · 5:31 PM". */
+  departureLabel: string;
+  timeMode: TripTimeMode;
   awsRegion: string | null;
   samLocal: boolean;
   closedPlaceId: string | null;
@@ -144,7 +149,7 @@ function LeftOutLine({
                 aria-expanded={reportingId === p.id}
                 onClick={() => setReportingId(reportingId === p.id ? null : p.id)}
                 className="rounded-lg border border-white/20 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/60 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-                style={{ minHeight: 36 }}
+                style={{ minHeight: 44 }}
               >
                 Report
               </button>
@@ -165,7 +170,7 @@ function LeftOutLine({
                         onReport({ id: p.id, name: p.name }, value);
                       }}
                       className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-frost transition-colors duration-200 hover:border-sky/60 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-                      style={{ minHeight: 36 }}
+                      style={{ minHeight: 44 }}
                     >
                       {label}
                     </button>
@@ -259,7 +264,7 @@ function GapSlider({
           }
         }}
         className="gap-slider mt-3"
-        style={{ ['--fill' as string]: `${fill}%` }}
+        style={{ ['--fill' as string]: `${fill}%`, minHeight: 44 }}
       />
       <div className="mt-1 grid grid-cols-4 gap-1.5">
         {steps.map((s) => {
@@ -341,7 +346,7 @@ function PlacesPreview({
             type="button"
             onClick={() => onClosePlace(worstPlaceId)}
             className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/50 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-            style={{ minHeight: 36 }}
+            style={{ minHeight: 44 }}
           >
             Close the most important one
           </button>
@@ -379,6 +384,7 @@ function PlacesPreview({
                   onClick={() => onSelectPlace(selected ? null : p.id)}
                   aria-pressed={selected}
                   className="min-w-0 text-left text-[13px] leading-snug focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+                  style={{ minHeight: 44 }}
                 >
                   <span
                     className={`min-w-0 text-[13px] leading-snug ${
@@ -407,7 +413,7 @@ function PlacesPreview({
                       aria-expanded={reporting}
                       onClick={() => setReportingId(reporting ? null : p.id)}
                       className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-mist transition-colors duration-200 hover:border-sky/50 hover:text-frost focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-                      style={{ minHeight: 36 }}
+                      style={{ minHeight: 44 }}
                     >
                       Report
                     </button>
@@ -421,7 +427,7 @@ function PlacesPreview({
                         ? 'border-sky/50 text-sky'
                         : 'border-white/15 text-mist hover:border-sky/50 hover:text-frost'
                     }`}
-                    style={{ minHeight: 36 }}
+                    style={{ minHeight: 44 }}
                   >
                     {isClosed ? 'Undo' : "Pretend it's closed"}
                   </button>
@@ -443,7 +449,7 @@ function PlacesPreview({
                           onReport(p, value);
                         }}
                         className="rounded-lg border border-white/15 px-2.5 py-1 text-[12px] text-frost transition-colors duration-200 hover:border-sky/60 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky"
-                        style={{ minHeight: 36 }}
+                        style={{ minHeight: 44 }}
                       >
                         {label}
                       </button>
@@ -496,6 +502,7 @@ export default function PlannerPanel({
   onUseLocation,
   geoBusy,
   geoMsg,
+  onGeoRetry = null,
   onSwap,
   gapSel,
   onGapSel,
@@ -517,6 +524,8 @@ export default function PlannerPanel({
   onRetry,
   display,
   departureMin,
+  departureLabel,
+  timeMode,
   awsRegion,
   samLocal,
   closedPlaceId,
@@ -542,6 +551,7 @@ export default function PlannerPanel({
         chosenByHand,
         pickupName: pickup?.name ?? null,
         dropName: drop?.name ?? null,
+        timeMode,
       })
     : null;
   const kindOf = new Map<string, string>();
@@ -637,7 +647,7 @@ export default function PlannerPanel({
       <section aria-label="Trip">
         <div className="mb-2.5 flex items-center justify-between">
           <span className="mono-label text-[12px] text-mist/75">TRIP · {city.name.toUpperCase()}</span>
-          <span className="mono-label text-[12px] text-mist/75">Depart {formatClock(departureMin)}</span>
+          <span className="mono-label text-[12px] text-mist/75" data-testid="planner-departure">{departureLabel}</span>
         </div>
         <div className="relative flex flex-col gap-3 rounded-xl border border-white/8 bg-white/[0.03] p-3.5">
           <PlaceField
@@ -654,6 +664,7 @@ export default function PlannerPanel({
             onUseLocation={onUseLocation}
             geoBusy={geoBusy}
             geoMsg={geoMsg}
+            onGeoRetry={onGeoRetry}
           />
           <div className="flex items-center gap-2">
             <span className="ml-2.5 h-3 w-px bg-white/15" aria-hidden="true" />
@@ -743,6 +754,7 @@ export default function PlannerPanel({
             aria-label="Also count mapped parking areas"
             className="switch"
             onClick={() => onParkingOn(!parkingOn)}
+            style={{ minHeight: 44, minWidth: 44 }}
           >
             <span className="switch-thumb" />
           </button>
@@ -762,6 +774,7 @@ export default function PlannerPanel({
           aria-label="Foggy morning"
           className="switch"
           onClick={() => onFogOn(!fogOn)}
+          style={{ minHeight: 44, minWidth: 44 }}
         >
           <span className="switch-thumb" />
         </button>
@@ -785,7 +798,7 @@ export default function PlannerPanel({
                 disabled={!allowLiveFog}
                 title={allowLiveFog ? undefined : 'Demo mode keeps its fixed trip numbers'}
                 className="rounded-lg border border-sky/60 px-3 text-[13px] font-medium text-sky transition-colors duration-200 hover:bg-sky/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky disabled:cursor-not-allowed disabled:border-white/15 disabled:text-mist/45"
-                style={{ minHeight: 40 }}
+                style={{ minHeight: 44 }}
               >
                 Match today's fog
               </button>
@@ -811,7 +824,7 @@ export default function PlannerPanel({
                   applyFogBand(bandById(v), 'preview');
                 }}
                 className="rounded-lg border border-white/12 bg-night/70 px-2.5 text-[14px] text-frost outline-none focus:border-sky/60"
-                style={{ minHeight: 40 }}
+                style={{ minHeight: 44 }}
               >
                 <option value="off">Choose a fog level to preview</option>
                 {FOG_BANDS.map((b) => (
@@ -880,7 +893,7 @@ export default function PlannerPanel({
                   <DisplayText store={display} format={fmtArrival} />
                 </div>
                 <div className="mono-num mt-2 text-[12px] text-mist/70">
-                  fastest {formatClock(departureMin + plan.fastest.minutes)}
+                  fastest {formatClock12(departureMin + plan.fastest.minutes)}
                 </div>
               </div>
             </div>

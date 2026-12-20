@@ -1,4 +1,5 @@
 import type { AppPlan, GapSelection } from '../../data/api';
+import type { TripTimeMode } from '../../lib/clock';
 import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 
 interface SharedTripLineProps {
@@ -7,6 +8,7 @@ interface SharedTripLineProps {
   plan: AppPlan | null;
   gapSel: GapSelection;
   departureMin: number;
+  timeMode: TripTimeMode;
   /** Rule set in the "For apps" view, shown so every view reads the same setting. */
   deliveryExtra: number;
   rideActive: boolean;
@@ -22,6 +24,7 @@ export default function SharedTripLine({
   plan,
   gapSel,
   departureMin,
+  timeMode,
   deliveryExtra,
   rideActive,
   rideKind,
@@ -38,6 +41,7 @@ export default function SharedTripLine({
     chosenByHand,
     pickupName,
     dropName,
+    timeMode,
   });
   const status = delivered
     ? 'Delivered'
@@ -73,6 +77,12 @@ export default function SharedTripLine({
           <span className="text-ember">Chosen by hand</span>
         </>
       )}
+      <span aria-hidden="true" className="text-mist/40">
+        ·
+      </span>
+      <span className="mono-num text-mist/85" data-testid="trip-departure">
+        {view.departureLabel}
+      </span>
       {view.held ? (
         <>
           <span aria-hidden="true" className="text-mist/40">
@@ -85,7 +95,7 @@ export default function SharedTripLine({
           <span aria-hidden="true" className="text-mist/40">
             ·
           </span>
-          <span className="mono-num">Arrive {view.arrivalClock}</span>
+          <span className="mono-num">Arrive {view.arrivalClock} IST</span>
         </>
       )}
       {deliveryExtra > 0 && (

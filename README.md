@@ -7,7 +7,7 @@
 When a rider can't see the road, the question isn't "what's the fastest way?"<br>
 It's "**if I have to stop, where?**"
 
-[Try it live](https://dhundh.d31dwdzob9jme5.amplifyapp.com/app?mode=live) · [▶ Watch the demo](https://www.youtube.com/watch?v=WQ6unGkYv88) · [The problem](#the-problem) · [How it works](#how-it-works) · [AWS](#built-on-aws)
+[Try it live](https://dhundh.d31dwdzob9jme5.amplifyapp.com/) · [▶ Watch the demo](https://www.youtube.com/watch?v=WQ6unGkYv88) · [The problem](#the-problem) · [How it works](#how-it-works) · [AWS](#built-on-aws)
 
 ![Dhundh landing page](docs/screens/3g/01-landing-1920.png)
 

@@ -5,10 +5,12 @@ import { bearingBetween, buildRideLine, pointAt, shortestAngle, type RideLine } 
 /**
  * Turn-by-turn directions worked out from the route geometry alone.
  *
- * The `/plan` response gives only the chosen route's coordinates (simplified to
- * about 5 m). It has no road names, node ids, road types, per-segment lengths
- * or roundabout tags, so those inputs are optional here: when they are absent
- * the steps are made without names and roundabouts are never guessed.
+ * The `/plan` response gives the chosen route's coordinates (simplified to
+ * about 5 m) and, when the backend has them, `road_names` runs that become the
+ * per-segment `roadNames`. Node ids, road types, per-segment lengths and
+ * roundabout tags are not in the response, so those inputs are optional here:
+ * when names are absent the steps are made without them, and roundabouts are
+ * never guessed.
  */
 
 export type StepKind = 'turn' | 'continue' | 'roundabout' | 'arrive';
@@ -332,10 +334,13 @@ function speechTextHi(step: DirectionStep): string {
 
 /** What the voice says for a step at `remainingM` metres before it. */
 export function directionSpeechText(step: DirectionStep, remainingM: number, lang: VoiceLang): string {
+  const named = Boolean(step.roadName) && step.kind !== 'continue' && step.kind !== 'arrive';
   if (lang === 'hi') {
     const when = remainingM < NOW_M ? 'अभी' : spokenDistanceHi(remainingM);
-    return `${when} ${speechTextHi(step)}`;
+    const on = named ? `${step.roadName} पर ` : '';
+    return `${when} ${on}${speechTextHi(step)}`;
   }
-  if (remainingM < NOW_M) return `${step.text} now`;
-  return `${step.text} in ${spokenDistanceEn(remainingM)}`;
+  const base = named ? `${step.text} onto ${step.roadName}` : step.text;
+  if (remainingM < NOW_M) return `${base} now`;
+  return `${base} in ${spokenDistanceEn(remainingM)}`;
 }

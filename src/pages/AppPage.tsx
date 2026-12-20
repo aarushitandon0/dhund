@@ -1513,7 +1513,13 @@ export default function AppPage() {
       riderPos: sel.route.geometry[0] ?? null,
       alongM: 0,
     });
-    setRideDirections(buildDirections({ coords: sel.route.geometry, dropName: dropRef.current?.name ?? null }));
+    setRideDirections(
+      buildDirections({
+        coords: sel.route.geometry,
+        dropName: dropRef.current?.name ?? null,
+        roadNames: sel.route.roadNames,
+      }),
+    );
     requestWakeLock(eng);
     try {
       eng.watchId = navigator.geolocation.watchPosition(
@@ -1650,7 +1656,13 @@ export default function AppPage() {
     setRideLabel(
       `Riding: ${pathName} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
     );
-    setRideDirections(buildDirections({ coords: sel.route.geometry, dropName: dropRef.current?.name ?? null }));
+    setRideDirections(
+      buildDirections({
+        coords: sel.route.geometry,
+        dropName: dropRef.current?.name ?? null,
+        roadNames: sel.route.roadNames,
+      }),
+    );
     pushRideSnapshot(eng, now, 0, 0);
     rafRef.current = requestAnimationFrame(rideTickRef.current);
   };

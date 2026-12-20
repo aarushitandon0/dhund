@@ -256,7 +256,10 @@ def _fresh_plan_without(entry, closed_id):
             new_resets.append(v)
     new_meta = {k: v for k, v in meta.items() if k not in ("_backup_cache", "_report_ctx")}
     new_meta["stops"] = remaining
-    res = plan(entry["graph"], new_meta, new_resets, LUCKNOW_TRIP["pickup"], LUCKNOW_TRIP["drop"])
+    res = plan(
+        entry["graph"], new_meta, new_resets, LUCKNOW_TRIP["pickup"], LUCKNOW_TRIP["drop"],
+        node_road=entry.get("node_road"),
+    )
     res["places_left_out"] = []
     return res
 

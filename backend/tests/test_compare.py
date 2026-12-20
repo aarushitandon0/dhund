@@ -232,6 +232,7 @@ def _strip_new(resp):
     out.pop("backup_routes", None)
     out.pop("backup_partial", None)
     def strip_route(r):
+        r.pop("road_names", None)
         r.pop("near_spans", None)
         r.pop("places", None)
         r.pop("places_reachable", None)

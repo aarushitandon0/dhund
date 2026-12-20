@@ -26,6 +26,7 @@ import time
 
 from .access import add_road_access
 from .graph import haversine_m
+from .roadnames import road_name_runs
 from .router import LIMITS, SearchTimeout, backup_limited, fastest, gap_limited, near_help
 from .score import StopIndex, sample_polyline
 
@@ -817,6 +818,7 @@ def plan(
     help_time_budget_s=HELP_TIME_BUDGET_S,
     backup_time_budget_s=BACKUP_TIME_BUDGET_S,
     max_extra_minutes=None,
+    node_road=None,
 ):
     """Plan a trip. Returns a JSON-ready dict; raises a PlanError subclass on bad input.
 
@@ -870,11 +872,13 @@ def plan(
             places = _route_places(path, graph, reset, cum, stops_index, stops_meta)
             places, places_reachable = add_road_access(graph, path, places)
             backup = _route_backup(path, cum, backup_data, places, gap["longest_gap_m"])
+            geometry = _geometry(path, graph)
             return {
                 "minutes": round(time_s / 60.0, 1),
                 "distance_m": int(round(length_m)),
                 "longest_gap_m": int(round(gap["longest_gap_m"])),
-                "geometry": _geometry(path, graph),
+                "geometry": geometry,
+                "road_names": road_name_runs(path, graph, geometry, node_road),
                 "gap_segment": _gap_segment(path, gap, graph),
                 "stops_along": _route_stops_along(latlon, stops_index, stops_meta, STOPS_ALONG_M),
                 "near_spans": _near_spans(path, graph, reset, cum),
@@ -897,6 +901,7 @@ def plan(
             "distance_m": fast_fields["distance_m"],
             "longest_gap_m": fast_fields["longest_gap_m"],
             "geometry": fast_fields["geometry"],
+            "road_names": fast_fields["road_names"],
             "gap_segment": fast_fields["gap_segment"],
             "stops_along": fast_fields["stops_along"],
             "near_spans": fast_fields["near_spans"],
@@ -963,6 +968,7 @@ def plan(
                     "distance_m": fields["distance_m"],
                     "longest_gap_m": fields["longest_gap_m"],
                     "geometry": fields["geometry"],
+                    "road_names": fields["road_names"],
                     "gap_segment": fields["gap_segment"],
                     "stops_along": fields["stops_along"],
                     "near_spans": fields["near_spans"],
@@ -1037,6 +1043,7 @@ def plan(
                     "distance_m": fields["distance_m"],
                     "longest_gap_m": fields["longest_gap_m"],
                     "geometry": fields["geometry"],
+                    "road_names": fields["road_names"],
                     "gap_segment": fields["gap_segment"],
                     "stops_along": fields["stops_along"],
                     "near_spans": fields["near_spans"],
@@ -1151,6 +1158,7 @@ def plan(
                         "distance_m": f["distance_m"],
                         "longest_gap_m": f["longest_gap_m"],
                         "geometry": f["geometry"],
+                        "road_names": f["road_names"],
                         "gap_segment": f["gap_segment"],
                         "stops_along": f["stops_along"],
                         "near_spans": f["near_spans"],

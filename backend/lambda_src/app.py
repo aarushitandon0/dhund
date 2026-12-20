@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import gzip
 import json
 import logging
 import math
@@ -74,6 +75,7 @@ CITY_FILES = (
     "reset_B.json",
     "stops.geojson",
     "meta.json",
+    "node_road.json.gz",
 )
 
 # Definition P (optional parking areas) is loaded only on first use. Its files are
@@ -188,11 +190,18 @@ def _load_city(city):
         with open(paths[f"reset_{letter}.json"], "r", encoding="utf-8") as fh:
             resets[letter] = json.load(fh)["reset_nodes"]
     stops = _parse_stops(paths["stops.geojson"])
+    node_road = None
+    try:
+        with gzip.open(paths["node_road.json.gz"], "rt", encoding="utf-8") as fh:
+            node_road = json.load(fh)
+    except Exception:  # noqa: BLE001 - road names are optional; plans work without them
+        node_road = None
     entry = {
         "graph": graph,
         "meta": meta,
         "resets": resets,
         "stops": stops,
+        "node_road": node_road,
         "plan_meta": {},
         "p_resets": None,
         "p_stops": None,
@@ -634,6 +643,7 @@ def _handle_plan(event, req_id):
         data["drop"],
         max_trip_m=meta.get("max_trip_m", MAX_TRIP_M),
         max_extra_minutes=max_extra,
+        node_road=entry.get("node_road"),
     )
     computed_ms = _elapsed_ms(t_plan)
     result["computed_ms"] = computed_ms

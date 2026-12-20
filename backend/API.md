@@ -194,6 +194,13 @@ Fields:
 - `partial`: `true` when the time budget ran out and one or more options are `feasible: null`;
   otherwise `false`.
 - `geometry`: `[[lon, lat], ...]`, simplified to about 5 m, 5 decimals.
+- `road_names` (on `fastest`, every feasible option, every help route and every backup route;
+  additive): `[{ "from_index", "to_index", "name" }, ...]` runs along `geometry`, from the
+  per-node OpenStreetMap road names (`node_road.json.gz`). A run covers the geometry segments
+  from `from_index` to `to_index - 1`: the road is named from `geometry[from_index]` to
+  `geometry[to_index]`. Segments with no mapped name are not covered by any run, so clients
+  must treat gaps as unknown and never guess a name. An empty list means no names are available
+  for this city.
 - `gap_segment`: the longest-gap stretch of the route as a polyline, with its start and end
   distance along the route in metres.
 - `stops_along`: counting stops within 100 m of the route, in order along it, with distance
@@ -271,8 +278,8 @@ Fields:
   `minutes`, `extra_minutes`, `distance_m`, `extra_distance_m`, `longest_gap_m`,
   `fastest_longest_gap_m`, `backup_gap_m`, `places` (count of mapped places), `spots` (count of
   separate spots) and `changed` (`false` when the fastest route is kept).
-- **Older deployments do not have `near_spans`, `places`, `help_routes`, `help_partial`,
-  `backup_routes`, `backup_partial`, `recommended` or the backup route fields.**
+- **Older deployments do not have `road_names`, `near_spans`, `places`, `help_routes`,
+  `help_partial`, `backup_routes`, `backup_partial`, `recommended` or the backup route fields.**
   Clients must treat them as optional (the saved `src/data/story.json` is in the older format).
   Older deployments also do not have `/conditions`, `features`, `definitions` or definition `P`.
   With `definition: "P"`, `places[].kind` and `stops_along[].kind` may be `"parking"`.

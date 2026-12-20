@@ -263,7 +263,7 @@ def test_backup_route_is_returned_and_holds_its_limit():
     # Same fields as other routes plus limit_m and the backup fields.
     assert set(b) == {
         "limit_m", "minutes", "extra_minutes", "distance_m", "longest_gap_m",
-        "geometry", "gap_segment", "stops_along", "near_spans", "places",
+        "geometry", "road_names", "gap_segment", "stops_along", "near_spans", "places",
         "places_reachable", "backup_gap_m", "backup_worst_place_id", "place_spans",
         "corridor_used_km",
     }

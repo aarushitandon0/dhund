@@ -89,11 +89,18 @@ export interface WirePlace {
   road_access_m?: number | null;
 }
 
+export interface WireRoadNameRun {
+  from_index: number;
+  to_index: number;
+  name: string;
+}
+
 export interface WireFastest {
   minutes: number;
   distance_m: number;
   longest_gap_m: number;
   geometry: LngLat[];
+  road_names?: WireRoadNameRun[] | null;
   gap_segment: WireGapSegment;
   stops_along: WireStopAlong[];
   near_spans?: [number, number][];
@@ -112,6 +119,7 @@ export interface WireOption {
   distance_m: number | null;
   longest_gap_m: number | null;
   geometry: LngLat[] | null;
+  road_names?: WireRoadNameRun[] | null;
   gap_segment: WireGapSegment | null;
   stops_along: WireStopAlong[] | null;
   near_spans?: [number, number][] | null;
@@ -129,6 +137,7 @@ export interface WireHelpRoute {
   distance_m: number;
   longest_gap_m: number;
   geometry: LngLat[];
+  road_names?: WireRoadNameRun[] | null;
   gap_segment: WireGapSegment;
   stops_along: WireStopAlong[];
   near_spans?: [number, number][];
@@ -529,6 +538,8 @@ export interface PlanRoute {
   distanceKm: number;
   longestGapM: number;
   geometry: LngLat[];
+  /** Road name for the segment starting at each geometry point (last entry ignored). */
+  roadNames: (string | null)[];
   gapSegment: LngLat[];
   gapStartM: number;
   gapEndM: number;
@@ -558,6 +569,7 @@ export interface PlanOption {
   distanceKm: number | null;
   longestGapM: number | null;
   geometry: LngLat[];
+  roadNames: (string | null)[];
   gapSegment: LngLat[];
   gapStartM: number | null;
   gapEndM: number | null;
@@ -698,6 +710,22 @@ function stopKind(kind: string): Stop['kind'] {
   return 'pharmacy_24h';
 }
 
+/** Road name for each geometry segment from the additive `road_names` runs. */
+export function adaptRoadNames(
+  runs: WireRoadNameRun[] | null | undefined,
+  geometry: LngLat[],
+): (string | null)[] {
+  const out: (string | null)[] = new Array(geometry.length).fill(null);
+  if (!runs || geometry.length < 2) return out;
+  for (const r of runs) {
+    if (!r || typeof r.name !== 'string' || !r.name.trim()) continue;
+    const from = Math.max(0, Math.min(geometry.length - 1, Math.floor(r.from_index)));
+    const to = Math.max(from, Math.min(geometry.length - 1, Math.floor(r.to_index)));
+    for (let i = from; i < to; i++) out[i] = r.name.trim();
+  }
+  return out;
+}
+
 export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
   const f = wire.fastest;
   const fastest: PlanRoute = {
@@ -706,6 +734,7 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     distanceKm: f.distance_m / 1000,
     longestGapM: f.longest_gap_m,
     geometry: f.geometry ?? [],
+    roadNames: adaptRoadNames(f.road_names, f.geometry ?? []),
     gapSegment: f.gap_segment?.geometry ?? [],
     gapStartM: f.gap_segment?.start_m ?? 0,
     gapEndM: f.gap_segment?.end_m ?? f.longest_gap_m,
@@ -729,6 +758,7 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
       distanceKm: feasible && o.distance_m !== null ? o.distance_m / 1000 : null,
       longestGapM: feasible ? o.longest_gap_m : null,
       geometry: feasible ? (o.geometry ?? []) : [],
+      roadNames: feasible ? adaptRoadNames(o.road_names, o.geometry ?? []) : [],
       gapSegment: feasible ? (o.gap_segment?.geometry ?? []) : [],
       gapStartM: feasible ? (o.gap_segment?.start_m ?? null) : null,
       gapEndM: feasible ? (o.gap_segment?.end_m ?? null) : null,
@@ -746,6 +776,7 @@ export function adaptPlan(wire: WirePlan, cityName = ''): AppPlan {
     distanceKm: h.distance_m / 1000,
     longestGapM: h.longest_gap_m,
     geometry: h.geometry ?? [],
+    roadNames: adaptRoadNames(h.road_names, h.geometry ?? []),
     gapSegment: h.gap_segment?.geometry ?? [],
     gapStartM: h.gap_segment?.start_m ?? 0,
     gapEndM: h.gap_segment?.end_m ?? h.longest_gap_m,
@@ -822,6 +853,7 @@ export function optionAsRoute(o: PlanOption): PlanRoute | null {
     distanceKm: o.distanceM / 1000,
     longestGapM: o.longestGapM,
     geometry: o.geometry,
+    roadNames: o.roadNames,
     gapSegment: o.gapSegment,
     gapStartM: o.gapStartM ?? 0,
     gapEndM: o.gapEndM ?? o.longestGapM,

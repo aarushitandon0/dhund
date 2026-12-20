@@ -194,3 +194,27 @@ test('voice text in English and Hindi', () => {
   assert.equal(directionSpeechText(arrive, 50, 'en'), 'Arrive at Mahanagar in 50 metres');
   assert.equal(directionSpeechText(arrive, 50, 'hi'), '50 मीटर में पहुँचें, Mahanagar');
 });
+
+test('voice text speaks the road name, and never invents one', () => {
+  const named: DirectionStep = {
+    kind: 'turn',
+    direction: 'left',
+    atDistanceAlongRoute: 250,
+    text: 'Turn left',
+    roadName: 'Palm Beach Road',
+  };
+  assert.equal(directionSpeechText(named, 200, 'en'), 'Turn left onto Palm Beach Road in 200 metres');
+  assert.equal(directionSpeechText(named, 10, 'en'), 'Turn left onto Palm Beach Road now');
+  assert.equal(directionSpeechText(named, 200, 'hi'), '200 मीटर में Palm Beach Road पर बाएँ मुड़ें');
+  const unnamed: DirectionStep = { kind: 'turn', direction: 'left', atDistanceAlongRoute: 250, text: 'Turn left' };
+  assert.equal(directionSpeechText(unnamed, 200, 'en'), 'Turn left in 200 metres');
+  const cont: DirectionStep = {
+    kind: 'continue',
+    direction: 'straight',
+    atDistanceAlongRoute: 100,
+    text: 'Continue onto Palm Beach Road',
+    roadName: 'Palm Beach Road',
+  };
+  assert.equal(directionSpeechText(cont, 100, 'en'), 'Continue onto Palm Beach Road in 100 metres');
+  assert.equal(directionSpeechText(cont, 100, 'hi'), '100 मीटर में आगे बढ़ें, Palm Beach Road');
+});

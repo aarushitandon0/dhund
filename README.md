@@ -7,7 +7,7 @@
 When a rider can't see the road, the question isn't "what's the fastest way?"<br>
 It's "**if I have to stop, where?**"
 
-[**Try a demo trip**](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=demo) · [Try it live](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=live) · [▶ Watch the demo](https://www.youtube.com/watch?v=WQ6unGkYv88) · [The problem](#the-problem) · [How it works](#how-it-works) · [Try it](#try-it) · [The five views](#the-five-views) · [AWS](#built-on-aws) · [Run it](#run-it-locally)
+[Try it live](https://dhundh.d31dwdzob9jme5.amplifyapp.com/app?mode=live) · [▶ Watch the demo](https://www.youtube.com/watch?v=WQ6unGkYv88) · [The problem](#the-problem) · [How it works](#how-it-works) · [AWS](#built-on-aws)
 
 ![Dhundh landing page](docs/screens/3g/01-landing-1920.png)
 
@@ -19,7 +19,7 @@ Dhundh is a route planner for delivery riders in fog. Besides time, it checks ho
 
 Dhundh covers Delhi, Lucknow and Navi Mumbai (including Panvel).
 
-**Live site:** [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com)
+**Live site:** [dhundh.d31dwdzob9jme5.amplifyapp.com](https://dhundh.d31dwdzob9jme5.amplifyapp.com)
 
 **About Navi Mumbai.** Navi Mumbai was added on 20 December 2026 for two reasons: to test live location at a real place instead of a simulated one, and to show that a new city can be added through the same pipeline as Delhi and Lucknow. The fog problem is mainly in the north; Navi Mumbai is here as a live-location and coverage test, not because it has Delhi's or Lucknow's winter fog. The demo trip stays in Lucknow.
 
@@ -138,7 +138,7 @@ There are two ways to use the app. Both plan on the real API with real OpenStree
 
 | | Demo trip | Live |
 |---|---|---|
-| Link | [`/app?mode=demo`](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=demo) | [`/app?mode=live`](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=live) |
+| Link | [`/app?mode=demo`](https://dhundh.d31dwdzob9jme5.amplifyapp.com/app?mode=demo) | [`/app?mode=live`](https://dhundh.d31dwdzob9jme5.amplifyapp.com/app?mode=live) |
 | Trip | Lucknow, Hazratganj to Mahanagar, loaded for you | Your location as the pickup, then search for a drop |
 | Time | Departs 6:00 AM; the clock and arrival are simulated | Real India time (IST); departure is "now" |
 | Ride | **Simulated ride**: the rider's position is computed from the route, not a real phone | **Live ride**: uses your browser's location, snapped to the route |
@@ -160,7 +160,7 @@ The Planner compares routes before the ride and lets you choose one.
 - **City tabs:** Delhi, Lucknow and Navi Mumbai (including Panvel). Changing city loads that city's default trip and resets the route choice.
 - **Place search:** pickup and drop are two search boxes over **41,620 named places from OpenStreetMap** in Delhi, Lucknow and Navi Mumbai (34,947 in Delhi, 2,779 in Lucknow, 3,894 in Navi Mumbai). The index loads only when a search box is first used. Search works in English or Hindi, tolerates small spelling mistakes, and shows the place type and locality so two same-name places can be told apart. Each city has 10 **Popular places** presets shown when the box is empty, and matching presets are kept ahead of other results. If a place is not found, Dhundh says "Not found in OpenStreetMap. Set it on the map instead." and offers **Set on map**. If the index fails to load it says "Search is unavailable right now. Set it on the map instead." A place more than 300 m from a mapped road is refused in plain words. The index is built by `backend/scripts/build_place_index.py` and served as compressed static files under `public/data/places/`.
 - **Pickup and drop controls:** **Use my current location** (asks for location once after a second tap on **Allow location**; shows the accuracy, and a **Try again** button if it fails), **Set on map** (the button changes to **Click the map…** and a note says "Click the map to set pickup · Esc to cancel"), and **Swap** to reverse pickup and drop. Each field shows its coordinates, or "No place picked yet".
-- **Paths A–F:** Dhundh returns the fastest route, the gap-limited routes (3 km, 2.5 km, 2 km, 1.5 km, 1.2 km, 1 km, 800 m), up to two **more-help** routes that pass more places, and up to two **backup** routes that hold a limit if one place is closed. Routes with identical geometry are merged into one path, so the list shows the distinct paths, labelled **Path A**, **Path B**, … (the Lucknow demo has seven paths, A–G). Each path card shows its time, "fastest" or "+N min", tags such as **most places to stop**, **smallest gap**, **default** or **holds 1.5 km if one place is closed**, the longest gap, the gap if any one place is closed, the number of mapped places and separate spots, how many are within 300 m by road, the breakdown by kind (hospitals, fuel stations, pharmacies, parking areas), and how many have hours confirmed 24/7. Places within 200 m of each other along the road count as one spot. A line above the list explains the best trade-off, or says when the fastest route also has the most places and the smallest gap.
+- **Paths A–G:** Dhundh returns the fastest route, the gap-limited routes (3 km, 2.5 km, 2 km, 1.5 km, 1.2 km, 1 km, 800 m), up to two **more-help** routes that pass more places, and up to two **backup** routes that hold a limit if one place is closed. Routes with identical geometry are merged into one path, so the list shows the distinct paths, labelled **Path A**, **Path B**, … (the Lucknow demo has seven paths, A–G). Each path card shows its time, "fastest" or "+N min", tags such as **most places to stop**, **smallest gap**, **default** or **holds 1.5 km if one place is closed**, the longest gap, the gap if any one place is closed, the number of mapped places and separate spots, how many are within 300 m by road, the breakdown by kind (hospitals, fuel stations, pharmacies, parking areas), and how many have hours confirmed 24/7. Places within 200 m of each other along the road count as one spot. A line above the list explains the best trade-off, or says when the fastest route also has the most places and the smallest gap.
 - **Recommended route and the company rule:** the route recommended by the company rule set in **For apps** is selected by default. Changing the rule selects that recommended route everywhere at once: map, Planner, Rider, Customer, For apps and the trip line. The note says "Recommended route selected. Tap another path to choose it." Picking another path by hand marks it **Chosen by hand** in the trip line, and **For apps** says whether it breaks the company rule.
 - **Minutes-for-metres slider:** the gap-limit slider steps through Fastest and the seven limits, with a button for each. Each step shows what a shorter stretch costs in time. Limits that cannot be met are disabled with the tooltip "No route meets this limit on the mapped data." The text reads "Never more than 1 km without a place to stop" or "Fastest route · longest gap 2.8 km".
 - **Key numbers card:** longest gap on the fastest route, longest gap on the selected route (or the closed-place preview gap), extra time, and arrival time (with the fastest arrival underneath).
@@ -314,7 +314,7 @@ flowchart LR
 | **Amazon API Gateway** | The HTTP API the site calls | Deployed HTTP API (throttled to 5 requests/s, burst 10); also local through AWS SAM |
 | **Amazon DynamoDB** | Keeps rider reports, which expire after three hours | Deployed table with on-demand billing and TTL on `expiry`; DynamoDB Local locally |
 | **Amazon S3** | Holds the prepared road graphs and places | Deployed bucket `dhundh-data-356794253850-ap-southeast-2`; local files locally |
-| **AWS Amplify Hosting** | Hosts the website as a manual zip deploy | Live at [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com) |
+| **AWS Amplify Hosting** | Hosts the website as a manual zip deploy | Live at [dhundh.d31dwdzob9jme5.amplifyapp.com](https://dhundh.d31dwdzob9jme5.amplifyapp.com) |
 | **AWS SAM** | Defines, builds and runs the backend | Used for the cloud stack and for the local backup |
 
 **Why Lambda fits.** Fog comes for a few hours on a few mornings. A delivery app needs many plans at 6 AM and few at noon, so nothing should sit idle and cost money in between.

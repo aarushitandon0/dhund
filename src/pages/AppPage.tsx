@@ -88,6 +88,7 @@ import {
   type RideLine,
 } from '../lib/ride';
 import { createRideStore, type RideSnapshot } from '../lib/rideStore';
+import { buildDirections, type DirectionStep } from '../lib/directions';
 import PlannerPanel from './app/PlannerPanel';
 import { useTweenedDisplay, type PlannerDisplay } from './app/display';
 import { CustomerPhone, RiderPhone } from './app/PhoneViews';
@@ -396,6 +397,7 @@ export default function AppPage() {
   const [rideFollow, setRideFollow] = useState(true);
   const [rideSpeed, setRideSpeed] = useState(8);
   const [rideLabel, setRideLabel] = useState('');
+  const [rideDirections, setRideDirections] = useState<DirectionStep[]>([]);
   const [customerCardOpen, setCustomerCardOpen] = useState(true);
 
   // demo / live choice panel and live follow-mode status
@@ -785,6 +787,7 @@ export default function AppPage() {
       longestGapM: eng.route.longestGapM,
       arrivalClock: formatClock12(departureMinRef.current + remainingMinExact),
       riderPos: eng.lastPos,
+      alongM: Math.max(0, Math.min(eng.line.total, progress * eng.line.total)),
     };
     rideStoreRef.current?.set(snap);
   };
@@ -804,7 +807,8 @@ export default function AppPage() {
     eng.camPitch += (targetPitch - eng.camPitch) * kPitch;
     eng.camBearing = smoothAngle(eng.camBearing, targetBearing, kBearing);
     const h = map.getCanvas().clientHeight || 600;
-    const padTop = angled ? Math.round(h * 0.3) : 0;
+    // Keep the rider below the directions card and map controls on phones.
+    const padTop = angled ? Math.round(h * 0.3) : isMobileRef.current ? Math.round(h * 0.2) : 0;
     map.jumpTo({
       center: pos,
       pitch: eng.camPitch,
@@ -966,6 +970,7 @@ export default function AppPage() {
     setRideArrived(false);
     setRideFollow(true);
     setRideLabel('');
+    setRideDirections([]);
     setViewMode(prevView);
     viewModeRef.current = prevView;
     if (isMobileRef.current) setSheet('half');
@@ -1298,13 +1303,17 @@ export default function AppPage() {
       live.bearing = smoothAngle(live.bearing, heading, 0.35);
     }
     if (live.follow) {
-      // the map follows the rider to the snapped point; a drag stops following
+      // the map follows the rider to the snapped point; a drag stops following.
+      // On phones the rider sits below the directions card and map controls.
+      const h = map.getCanvas().clientHeight || 600;
+      const padTop = isMobileRef.current ? Math.round(h * 0.35) : 0;
       map.easeTo({
         center: snapped,
         zoom: Math.max(map.getZoom(), 16.2),
         pitch: 0,
         bearing: live.bearing,
         duration: reducedRef.current ? 0 : 900,
+        padding: { top: padTop, bottom: 0, left: 0, right: 0 },
       });
     }
 
@@ -1323,6 +1332,7 @@ export default function AppPage() {
       longestGapM: live.route.longestGapM,
       arrivalClock,
       riderPos: snapped,
+      alongM,
     });
 
     if (now - live.lastHudAt >= 400 || live.arrived) {
@@ -1373,6 +1383,7 @@ export default function AppPage() {
       setRideActive(false);
       setRideKind(null);
       setRideArrived(false);
+      setRideDirections([]);
       setLiveHud(null);
       setLiveStage('error');
       setLiveMsg(PERMISSION_MESSAGE);
@@ -1500,7 +1511,9 @@ export default function AppPage() {
       longestGapM: sel.route.longestGapM,
       arrivalClock: formatClock12(istMinutesOfDay(Date.now()) + sel.route.minutes),
       riderPos: sel.route.geometry[0] ?? null,
+      alongM: 0,
     });
+    setRideDirections(buildDirections({ coords: sel.route.geometry, dropName: dropRef.current?.name ?? null }));
     requestWakeLock(eng);
     try {
       eng.watchId = navigator.geolocation.watchPosition(
@@ -1637,6 +1650,7 @@ export default function AppPage() {
     setRideLabel(
       `Riding: ${pathName} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
     );
+    setRideDirections(buildDirections({ coords: sel.route.geometry, dropName: dropRef.current?.name ?? null }));
     pushRideSnapshot(eng, now, 0, 0);
     rafRef.current = requestAnimationFrame(rideTickRef.current);
   };
@@ -1662,12 +1676,15 @@ export default function AppPage() {
       setRideFollow(true);
       const fix = live.lastFix;
       if (fix) {
+        const h = map.getCanvas().clientHeight || 600;
+        const padTop = isMobileRef.current ? Math.round(h * 0.35) : 0;
         map.easeTo({
           center: fix.pos,
           zoom: 16.2,
           pitch: 0,
           bearing: live.bearing,
           duration: reducedRef.current ? 0 : 500,
+          padding: { top: padTop, bottom: 0, left: 0, right: 0 },
         });
       }
       setLiveHud((h) => (h ? { ...h, follow: true } : h));
@@ -3245,6 +3262,7 @@ export default function AppPage() {
                   <LiveHud
                     store={rideStoreRef.current.store}
                     live={liveHud}
+                    steps={rideDirections}
                     onRecentre={recentreRide}
                     onEnd={endRide}
                     onReplan={replanFromHere}
@@ -3260,6 +3278,7 @@ export default function AppPage() {
                     speed={rideSpeed}
                     follow={rideFollow}
                     arrived={rideArrived}
+                    steps={rideDirections}
                     onPauseToggle={togglePause}
                     onSpeed={changeSpeed}
                     onRecentre={recentreRide}

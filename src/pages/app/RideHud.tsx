@@ -3,6 +3,8 @@ import { formatGap, formatLimit } from '../../data/dhundh';
 import type { RideStore } from '../../lib/rideStore';
 import { stopKindLabel } from '../../lib/ride';
 import { placeLabel } from '../../lib/placeName';
+import type { DirectionStep } from '../../lib/directions';
+import DirectionsCard from './DirectionsCard';
 
 const SPEEDS = [1, 4, 8, 16];
 
@@ -17,6 +19,8 @@ interface RideHudProps {
   speed: number;
   follow: boolean;
   arrived: boolean;
+  /** Direction steps for the chosen route (empty until the ride starts). */
+  steps: DirectionStep[];
   onPauseToggle: () => void;
   onSpeed: (s: number) => void;
   onRecentre: () => void;
@@ -24,8 +28,10 @@ interface RideHudProps {
 }
 
 /**
- * Google-Maps-style ride card over the map. Numbers are written straight to
- * the DOM from the 4 Hz ride store; only the controls re-render React.
+ * Google-Maps-style ride card over the map: the directions card sits at the
+ * top, the remaining distance, arrival time and next mapped stop stay below
+ * it, smaller. Numbers are written straight to the DOM from the 4 Hz ride
+ * store; only the controls re-render React.
  */
 export default function RideHud({
   store,
@@ -33,6 +39,7 @@ export default function RideHud({
   speed,
   follow,
   arrived,
+  steps,
   onPauseToggle,
   onSpeed,
   onRecentre,
@@ -48,9 +55,15 @@ export default function RideHud({
   const arriveRef = useRef<HTMLSpanElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
   const toastRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const apply = (s: RideStore['current']) => {
+      if (rootRef.current) {
+        const el = rootRef.current;
+        el.setAttribute('data-arrival', s.arrivalClock);
+        el.setAttribute('data-arrived', s.arrived ? 'true' : 'false');
+      }
       if (line1Ref.current) {
         if (s.arrived) line1Ref.current.textContent = 'Arrived';
         else if (s.nextStopName !== null) line1Ref.current.textContent = `Next mapped stop: ${s.nextStopDistM ?? 0} m`;
@@ -94,9 +107,11 @@ export default function RideHud({
   }, [store]);
 
   return (
-    <div className="holo relative rounded-xl px-4 py-3">
-      <div className="min-w-0">
-        <div ref={line1Ref} className="mono-num text-[19px] font-medium leading-tight text-frost md:text-[21px]">
+    <div ref={rootRef} data-testid="ride-hud" className="holo relative rounded-xl px-3 py-3 md:px-4">
+      {steps.length > 0 && <DirectionsCard store={store} steps={steps} />}
+
+      <div className="mt-2 min-w-0">
+        <div ref={line1Ref} className="mono-num text-[15px] font-medium leading-tight text-frost md:text-[16px]">
           Next mapped stop
         </div>
         <div className="mt-0.5 flex min-w-0 items-center gap-2">

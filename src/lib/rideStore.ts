@@ -24,6 +24,8 @@ export interface RideSnapshot {
   arrivalClock: string;
   /** Rider marker position [lng, lat] on the map (snapped to the route in live mode). */
   riderPos: [number, number] | null;
+  /** Distance along the route geometry in metres (same scale as direction steps). */
+  alongM: number;
 }
 
 export const EMPTY_RIDE: RideSnapshot = {
@@ -41,6 +43,7 @@ export const EMPTY_RIDE: RideSnapshot = {
   longestGapM: 0,
   arrivalClock: '',
   riderPos: null,
+  alongM: 0,
 };
 
 export interface RideStore {

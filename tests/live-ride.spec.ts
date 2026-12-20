@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { buildRideLine, minutesForDistance, pointAt, remainingAlongRoute } from '../src/lib/ride.ts';
 import { formatClock12, istMinutesOfDay } from '../src/lib/clock.ts';
 import { offsetPoint } from '../src/lib/geo.ts';
+import { buildDirections } from '../src/lib/directions.ts';
 
 /**
  * Browser tests against the production build and the real cloud API.
@@ -100,18 +101,48 @@ test('live ride on a phone: marker moves, minutes drop, Rider and Customer agree
     await page.waitForTimeout(450);
   };
 
+  // Directions: built from the same route geometry the app rides.
+  const dir = page.getByTestId('directions');
+  const dirMain = page.getByTestId('direction-main');
+  const steps = buildDirections({ coords: route.geometry, dropName: 'Kalamboli Bus Depot' });
+  await expect(dir).toBeVisible();
+  await expect(dir).toHaveAttribute('data-step-count', String(steps.length));
+  await expect(dirMain).toContainText(/in \d+ (m|km)|now/);
+
   // 1. The rider marker moves and minutes left goes down along the route.
   await feed(points[0]);
   await page.waitForTimeout(1000);
   const firstLng = Number(await hud.getAttribute('data-rider-lng'));
   const firstLat = Number(await hud.getAttribute('data-rider-lat'));
   const firstMin = Number(await hud.getAttribute('data-remaining-min'));
+  const dirSeen: { index: number; remaining: number; text: string; main: string }[] = [];
+  const readDir = async () => ({
+    index: Number(await dir.getAttribute('data-step-index')),
+    remaining: Number(await dir.getAttribute('data-remaining-m')),
+    text: (await dir.getAttribute('data-step-text')) ?? '',
+    main: (await dirMain.textContent()) ?? '',
+  });
+  dirSeen.push(await readDir());
 
-  for (let i = 1; i < points.length; i++) await feed(points[i]);
+  for (let i = 1; i < points.length; i++) {
+    await feed(points[i]);
+    dirSeen.push(await readDir());
+  }
   await page.waitForTimeout(1000);
   const movedLng = Number(await hud.getAttribute('data-rider-lng'));
   const movedLat = Number(await hud.getAttribute('data-rider-lat'));
   const movedMin = Number(await hud.getAttribute('data-remaining-min'));
+
+  // Directions count down between two readings on the same step...
+  const countdown = dirSeen.findIndex(
+    (d, i) => i > 0 && d.index === dirSeen[i - 1].index && d.remaining < dirSeen[i - 1].remaining,
+  );
+  expect(countdown, `no countdown in ${JSON.stringify(dirSeen)}`).toBeGreaterThan(0);
+  expect(dirSeen[countdown].main).not.toBe(dirSeen[countdown - 1].main);
+  // ...and the step advances after a turn.
+  expect(dirSeen[1].index).toBeGreaterThan(dirSeen[0].index);
+  expect(dirSeen[1].main).not.toBe(dirSeen[0].main);
+  expect(steps[dirSeen[1].index].atDistanceAlongRoute).toBeGreaterThan(steps[dirSeen[0].index].atDistanceAlongRoute);
 
   expect(Math.abs(movedLng - firstLng) + Math.abs(movedLat - firstLat)).toBeGreaterThan(0.0005);
   expect(movedMin).toBeLessThan(firstMin);
@@ -150,12 +181,17 @@ test('live ride on a phone: marker moves, minutes drop, Rider and Customer agree
   }
   await expect(page.getByText(/off the planned route\. Replan from here\?/)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole('button', { name: 'Replan from here' })).toBeVisible();
+  // Off the planned route: directions are hidden until the rider is back on it.
+  await expect(dir).toBeHidden();
 
-  // 5. Reaching the drop shows Arrived and stops the ride.
+  // 5. Reaching the drop shows Arrived and stops the ride; the last step is the drop.
   const drop: [number, number] = [KALAMBOLI_DEPOT.lon, KALAMBOLI_DEPOT.lat];
   await feed(drop);
   await expect(hud).toHaveAttribute('data-arrived', 'true', { timeout: 10_000 });
   await expect(hud.getByText('Arrived', { exact: true }).first()).toBeVisible();
+  await expect(dir).toBeVisible();
+  await expect(dir).toHaveAttribute('data-step-text', 'Arrive at Kalamboli Bus Depot');
+  await expect(dirMain).toContainText('Arrive at Kalamboli Bus Depot');
   // never auto-replanned: the drop is still Kalamboli Bus Depot
   await expect(page.locator('[data-view="trip-line"]')).toHaveAttribute('data-drop', 'Kalamboli Bus Depot');
   // keep the lastPoint referenced so the route sampling is part of the test
@@ -169,6 +205,37 @@ test('Lucknow demo still shows Demo · departs 6:00 AM and arrives 6:14 AM', asy
   await expect(tripLine).toHaveAttribute('data-arrival', '6:14 AM');
   await expect(page.getByTestId('trip-departure')).toHaveText('Demo · departs 6:00 AM');
   await expect(page.getByTestId('planner-departure')).toHaveText('Demo · departs 6:00 AM');
+});
+
+test('Lucknow demo ride shows directions, a steps list, and still arrives 6:14 AM', async ({ page }) => {
+  await page.goto('/app?mode=demo');
+  const tripLine = page.locator('[data-view="trip-line"]');
+  await expect(tripLine).toBeVisible({ timeout: 60_000 });
+  await expect(tripLine).toHaveAttribute('data-arrival', '6:14 AM');
+  const start = page.getByRole('button', { name: 'Watch demo ride' });
+  await expect(start).toBeEnabled({ timeout: 60_000 });
+  await start.click();
+  const pause = page.getByRole('button', { name: 'Pause' });
+  await expect(pause).toBeVisible({ timeout: 15_000 });
+  await pause.click(); // freeze demo time so the arrival clock can be read
+
+  const dir = page.getByTestId('directions');
+  await expect(dir).toBeVisible();
+  const main = page.getByTestId('direction-main');
+  await expect(main).toContainText(/Turn left|Turn right|Bear left|Bear right|Make a U-turn|Continue onto/);
+  await expect(main).toContainText(/in \d+(\.\d)? (m|km)|now/);
+  // The demo's arrival time is unchanged: 6:00 AM + 14 min = 6:14 AM.
+  await expect(page.getByTestId('ride-hud')).toHaveAttribute('data-arrival', '6:14 AM');
+
+  // Steps opens the full list with distances, and closes with one tap.
+  await page.getByRole('button', { name: 'Steps', exact: true }).click();
+  const rows = page.getByTestId('direction-step');
+  await expect(rows.first()).toBeVisible();
+  expect(await rows.count()).toBeGreaterThan(5);
+  await expect(rows.last()).toContainText('Arrive at Mahanagar');
+  await expect(rows.first()).toContainText(/\d+ m|\d+\.\d km/);
+  await page.getByRole('button', { name: 'Hide steps' }).click();
+  await expect(page.getByRole('region', { name: 'All steps' })).toHaveCount(0);
 });
 
 test('permission denied shows the right message and a way out', async ({ context, page }) => {

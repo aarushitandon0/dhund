@@ -129,7 +129,7 @@ Move one slider from 3 km down to 800 m. Every step shows what a shorter stretch
 
 ### Check every place before you go
 
-Tap a place to see its kind, its listed hours, how far along the route it is, and how far away it is by road.
+Tap a place to see its kind, its listed hours, how far along the route it is, and how far away it is by road. Places with no name in OpenStreetMap show their type instead, such as **Fuel station**, in the map labels, lists, place card, ride display, Rider view and spoken briefing; "Unnamed" is never shown.
 
 ![Place card for K.K Hospital on the planner map](docs/screens/3g/09-place-card-1920.png)
 
@@ -159,7 +159,7 @@ If a suggested limit cannot be met on the trip, Dhundh picks the closest one tha
 
 ### Try a demo trip, or ride live
 
-**Try a demo trip** opens `/app?mode=demo`, loads Hazratganj to Mahanagar in Lucknow, plans it on the real API, and plays the simulated ride when you press **Watch demo ride**. It is labelled **Simulated ride** throughout and needs no location. **Try it live** (`/app?mode=live`) asks for location only after you tap it, uses your position as the pickup, lets you search for a drop, and offers **Start live ride**. Follow mode shows an accuracy circle, rotates to the direction of travel when it is reliable, shows covered and remaining route, remaining distance and arrival time, and the next mapped place ahead as quiet map information. Dragging the map pauses following and shows Re-centre. Leaving the route shows one quiet line and **Plan again from here** once you have stopped; nothing re-plans by surprise. **End ride** stops location tracking completely. Ride positions stay in the browser and are never stored or sent.
+**Try a demo trip** opens `/app?mode=demo`, loads Hazratganj to Mahanagar in Lucknow, plans it on the real API, and plays the simulated ride when you press **Watch demo ride**. It is labelled **Simulated ride** throughout and needs no location. Before a ride starts the Rider view shows **Ready to leave** with the route summary; once it starts, it reads the same position and numbers as the map. During a demo ride a small **Customer sees** card on the map shows the customer's status, minutes left and arrival time from the same ride state; it can be closed, does not cover the route or controls, and never appears in a live ride. **Try it live** (`/app?mode=live`) asks for location only after you tap it, uses your position as the pickup, lets you search for a drop, and offers **Start live ride**. Follow mode shows an accuracy circle, rotates to the direction of travel when it is reliable, shows covered and remaining route, remaining distance and arrival time, and the next mapped place ahead as quiet map information. Dragging the map pauses following and shows Re-centre. Leaving the route shows one quiet line and **Plan again from here** once you have stopped; nothing re-plans by surprise. **End ride** stops location tracking completely. Ride positions stay in the browser and are never stored or sent.
 
 **Known limit:** browsers stop location updates when the screen is locked, so this is not turn-by-turn navigation and does not guide a rider street by street. No real ride was tested; follow mode was tested with simulated positions.
 
@@ -175,7 +175,7 @@ If a suggested limit cannot be met on the trip, Dhundh picks the closest one tha
 
 ### For the customer: an honest arrival time
 
-The customer sees the real arrival time from the first minute, so nobody has to race the clock.
+The customer sees the real arrival time from the first minute, so nobody has to race the clock. When the company's hold rule is on and the airport reading is below its limit, the Customer view, Rider view and trip line show **Orders are paused for thick fog** with the airport visibility and no arrival time; a ride that has already started is not affected, and demo mode starts with the hold off.
 
 | In the planner | On the landing page |
 |---|---|
@@ -183,7 +183,7 @@ The customer sees the real arrival time from the first minute, so nobody has to 
 
 ### For the delivery company: one rule, one route
 
-No rider should compare maps at 6 AM. The company sets the extra minutes it allows, and gets one recommended route back for every order. It can also hold new orders when measured airport visibility falls below its limit.
+No rider should compare maps at 6 AM. The company sets the extra minutes it allows, and gets one recommended route back for every order. It can also hold new orders when measured airport visibility falls below its limit. Changing the rule selects that recommended route everywhere at once: map, Planner, Rider, Customer, For apps and the trip line all show the same pickup, drop, route, minutes, gap and arrival. Picking another route by hand in the Planner marks it **Chosen by hand** in the trip line and says in For apps whether it breaks the company rule. There is one hold control, in For apps; the fog-band table only notes that very dense fog suggests holding.
 
 | Set the rule | Call it from any app |
 |---|---|
@@ -230,7 +230,7 @@ flowchart LR
 **The scale**
 
 | | Delhi | Lucknow | Navi Mumbai |
-|---|---|---|
+|---|---|---|---|
 | Road points | 918,661 | 248,023 | 82,706 |
 | Road connections | 1,364,835 | 350,709 | 106,205 |
 | Hospitals, fuel stations and pharmacies counted | 1,787 | 326 | 284 |
@@ -256,6 +256,8 @@ Cloud-equivalent times use the median live/local ratio measured on the same trip
 | Check | Result |
 |---|---|
 | Backend test suite | **158 tests pass** |
+| Frontend tests | **27 tests pass** |
+| One route across views (Delhi and Lucknow, rules 0–10, hold on/off, closed place, parking) | **Same route and numbers in every view** |
 | Closed-place search against an independent search | 4,000 random graphs, **0 disagreements** |
 | Closed-place search against brute force | 600 random graphs at 4 limits each, **0 mismatches** |
 | Closing every place on two backup routes, one at a time | 23 closures, **the limit never broke** |
@@ -402,6 +404,9 @@ Open `http://localhost:4173/app`. To check the API, open `http://127.0.0.1:3000/
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r backend/prep/requirements.txt
 .venv\Scripts\python -m pytest backend/tests
+
+# Frontend tests (Node 24)
+node --test src/lib/*.test.ts
 ```
 
 </details>
@@ -485,7 +490,7 @@ Every Dhundh number on this page comes from this project's own tests and data fi
 
 ## Credits
 
-- **AI tools:** Claude Code (through Fireworks Nexus) for coding, and Claude for planning and review.
+- **AI tools and models:** Claude Code (through Fireworks Nexus) for coding, Claude models for planning and review, and DeepSeek for some coding.
 - **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. See [`LICENSE-DATA.md`](backend/data/LICENSE-DATA.md). Map tiles by OpenFreeMap. The place search index (`public/data/places/`) is also from OpenStreetMap, ODbL, built by `backend/scripts/build_place_index.py`.
 - **Visibility:** airport METAR reports from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/).
 - **Air quality:** CAMS via [Open-Meteo](https://open-meteo.com/en/docs/air-quality-api), CC BY 4.0, non-commercial use.

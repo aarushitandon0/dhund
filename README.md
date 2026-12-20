@@ -7,7 +7,7 @@
 When a rider can't see the road, the question isn't "what's the fastest way?"<br>
 It's "**if I have to stop, where?**"
 
-[**Try a demo trip**](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=demo) · [Try it live](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=live) · [▶ Watch the demo](VIDEO_URL_PLACEHOLDER) · [The problem](#the-problem) · [How it works](#how-it-works) · [Try it](#try-it) · [The five views](#the-five-views) · [AWS](#built-on-aws) · [Run it](#run-it-locally)
+[**Try a demo trip**](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=demo) · [Try it live](https://main.d31dwdzob9jme5.amplifyapp.com/app?mode=live) · [▶ Watch the demo](https://www.youtube.com/watch?v=WQ6unGkYv88) · [The problem](#the-problem) · [How it works](#how-it-works) · [Try it](#try-it) · [The five views](#the-five-views) · [AWS](#built-on-aws) · [Run it](#run-it-locally)
 
 ![Dhundh landing page](docs/screens/3g/01-landing-1920.png)
 
@@ -22,6 +22,8 @@ Dhundh covers Delhi, Lucknow and Navi Mumbai (including Panvel).
 **Live site:** [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com)
 
 **About Navi Mumbai.** Navi Mumbai was added on 20 December 2026 for two reasons: to test live location at a real place instead of a simulated one, and to show that a new city can be added through the same pipeline as Delhi and Lucknow. The fog problem is mainly in the north; Navi Mumbai is here as a live-location and coverage test, not because it has Delhi's or Lucknow's winter fog. The demo trip stays in Lucknow.
+
+**Tested on real roads.** The live ride was also tested on a phone, on real roads in Navi Mumbai. The app followed the rider's location, updated the directions as the rider moved, and showed the next hospital ahead before the rider reached it. [▶ Watch the demo](https://www.youtube.com/watch?v=WQ6unGkYv88)
 
 ![Dhundh planner. The fastest route has a 2.8 km stretch with no mapped place to stop, in red. Dhundh's route is in blue.](docs/screens/3g/02-planner-lucknow-1920.png)
 
@@ -449,10 +451,10 @@ Good tools already solve nearby problems. Here is where Dhundh is different.
 - **The customer view is a same-browser preview.** It shows what a customer would see; it is not orders sent between phones.
 - **The demo ride is simulated.** Its time is fixed at 6:00 AM and its rider position is computed from the route.
 - **Reports are not verified.** Anyone can report a place closed; a real launch would need rider sign-in.
-- **No real ride was tested.** Live follow mode was tested with simulated positions.
+- **One real-road test.** The live ride was tested once on a phone on real roads in Navi Mumbai: it followed the rider's location, updated the directions as the rider moved, and showed the next hospital ahead before the rider reached it. It has not yet been tested by a group of riders or over a long period.
 - **The place search index is OpenStreetMap only.** Some places are missing or out of date.
 
-Dhundh is a working prototype, tested on simulated trips. Places come from OpenStreetMap, visibility is one airport reading per city, and travel times don't include live traffic.
+Dhundh is a working prototype, tested on simulated trips and on one live ride on real roads in Navi Mumbai. Places come from OpenStreetMap, visibility is one airport reading per city, and travel times don't include live traffic.
 
 **The next step is a real pilot:** one dark store, about 20 riders and two foggy weeks. We'd measure:
 

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { formatGap, formatLimit } from '../../data/dhundh';
 import type { RideStore } from '../../lib/rideStore';
 import { stopKindLabel } from '../../lib/ride';
+import { placeLabel } from '../../lib/placeName';
 
 const SPEEDS = [1, 4, 8, 16];
 
@@ -57,7 +58,8 @@ export default function RideHud({
       }
       if (line2Ref.current) {
         if (s.arrived) line2Ref.current.textContent = `${s.totalMinutes} min · longest gap ${formatGap(s.longestGapM)}`;
-        else if (s.nextStopName !== null) line2Ref.current.textContent = s.nextStopName;
+        else if (s.nextStopName !== null)
+          line2Ref.current.textContent = placeLabel(s.nextStopName, s.nextStopKind);
         else line2Ref.current.textContent = `${fmtDist(s.remainingM)} remaining`;
       }
       if (kindRef.current) {

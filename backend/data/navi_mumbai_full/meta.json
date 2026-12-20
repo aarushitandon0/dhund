@@ -1,0 +1,182 @@
+{
+  "id": "navi_mumbai",
+  "name": "Navi Mumbai",
+  "bbox": [
+    72.97,
+    18.945,
+    73.15,
+    19.185
+  ],
+  "center": {
+    "lat": 19.065,
+    "lon": 73.06
+  },
+  "definition_label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+  "limits_m": [
+    3000,
+    2500,
+    2000,
+    1500,
+    1200,
+    1000,
+    800
+  ],
+  "presets": [
+    {
+      "name": "Panvel Station",
+      "lat": 18.98917,
+      "lon": 73.12122
+    },
+    {
+      "name": "Kharghar",
+      "lat": 19.02577,
+      "lon": 73.05918
+    },
+    {
+      "name": "Vashi",
+      "lat": 19.06325,
+      "lon": 72.9988
+    },
+    {
+      "name": "Nerul",
+      "lat": 19.03359,
+      "lon": 73.01816
+    },
+    {
+      "name": "CBD Belapur",
+      "lat": 19.01902,
+      "lon": 73.03906
+    },
+    {
+      "name": "Airoli",
+      "lat": 19.15851,
+      "lon": 72.9994
+    },
+    {
+      "name": "Ghansoli",
+      "lat": 19.11638,
+      "lon": 73.00699
+    },
+    {
+      "name": "Kamothe",
+      "lat": 19.01643,
+      "lon": 73.08066
+    },
+    {
+      "name": "Kalamboli",
+      "lat": 19.03447,
+      "lon": 73.11497
+    },
+    {
+      "name": "Ulwe",
+      "lat": 18.97114,
+      "lon": 73.01249
+    }
+  ],
+  "default_trip": {
+    "pickup": "Panvel Station",
+    "drop": "Kalamboli"
+  },
+  "max_trip_m": 8000,
+  "blindspot_summary": {
+    "city": "navi_mumbai_full",
+    "definition": "B",
+    "label": "mapped place to stop (hospital, fuel station or pharmacy; hours not confirmed)",
+    "total_road_length_m": 2597537.7,
+    "share_within_m": {
+      "300": 0.1513,
+      "800": 0.3939,
+      "1500": 0.6069,
+      "3000": 0.7592
+    },
+    "roads_with_no_counting_stop_within_3km": 1841,
+    "longest_roads_no_stop_within_3km": [
+      {
+        "name": "Badlapur Pipeline Road",
+        "highway": "primary",
+        "length_m": 7023.2,
+        "dist_m": 4459.3,
+        "lat": 19.177035,
+        "lon": 73.115854
+      },
+      {
+        "name": "Nevali Naka",
+        "highway": "primary",
+        "length_m": 7006.9,
+        "dist_m": 4465.7,
+        "lat": 19.171106,
+        "lon": 73.092878
+      },
+      {
+        "name": "Narivali - Dahisar Road",
+        "highway": "tertiary",
+        "length_m": 5585.1,
+        "dist_m": 5776.5,
+        "lat": 19.117307,
+        "lon": 73.077383
+      },
+      {
+        "name": "Guru Gobind Singh Marg",
+        "highway": "tertiary",
+        "length_m": 5449.6,
+        "dist_m": 6039.1,
+        "lat": 19.032997,
+        "lon": 73.050235
+      },
+      {
+        "name": "NMIA North Boundary Road",
+        "highway": "tertiary",
+        "length_m": 5327.4,
+        "dist_m": 5281.3,
+        "lat": 19.002477,
+        "lon": 73.074944
+      },
+      {
+        "name": "NMIA North Boundary Road",
+        "highway": "tertiary",
+        "length_m": 5242.6,
+        "dist_m": 5274.5,
+        "lat": 19.000117,
+        "lon": 73.036655
+      },
+      {
+        "name": "JNPT Road",
+        "highway": "tertiary",
+        "length_m": 5183.6,
+        "dist_m": 3448.3,
+        "lat": 18.972071,
+        "lon": 73.105997
+      },
+      {
+        "name": "Unnamed",
+        "highway": "trunk",
+        "length_m": 5168.8,
+        "dist_m": 4066.4,
+        "lat": 19.111821,
+        "lon": 73.063427
+      },
+      {
+        "name": "Unnamed",
+        "highway": "trunk",
+        "length_m": 5165.1,
+        "dist_m": 4071.3,
+        "lat": 19.120957,
+        "lon": 73.056065
+      },
+      {
+        "name": "DR",
+        "highway": "secondary",
+        "length_m": 5143.3,
+        "dist_m": 4087.8,
+        "lat": 19.024685,
+        "lon": 73.125288
+      }
+    ],
+    "tiles": {
+      "count": 4,
+      "total_gzip_bytes": 592752,
+      "largest_file": "tile_r1_c0.geojson.gz",
+      "largest_gzip_bytes": 178403
+    }
+  }
+}

@@ -12,6 +12,7 @@ import gzip
 import json
 import math
 import os
+import sys
 
 import matplotlib
 
@@ -19,12 +20,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+from dhundh.cities import CITIES as SHARED_CITIES  # noqa: E402,E402
 
-CITIES = {
-    "delhi_full": (76.84, 28.40, 77.35, 28.88),
-    "lucknow_full": (80.82, 26.74, 81.08, 26.98),
-}
+DATA_DIR = os.path.join(BACKEND_DIR, "data")
+CITIES = {cfg["dir"]: cfg["bbox"] for cfg in SHARED_CITIES.values()}
 
 
 def main():

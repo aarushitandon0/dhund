@@ -119,7 +119,9 @@ def main(argv=None):
         "limits_m": list(LIMITS),
         "cities": {},
     }
-    for city in ("delhi", "lucknow"):
+    from check_visibility_forecast import STATIONS  # noqa: E402
+
+    for city in STATIONS:
         out["cities"][city] = city_history(city, now_utc)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:

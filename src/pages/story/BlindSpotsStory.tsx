@@ -17,10 +17,10 @@ export default function BlindSpotsStory() {
         <div>
           <div className="mono-label text-[10px] text-slate">Blind spots</div>
           <h2 className="display mt-3 text-[clamp(2.1rem,4.6vw,3.4rem)] text-night">
-            Two whole cities, road by road.
+            Whole cities, road by road.
           </h2>
           <p className="mt-4 max-w-[44ch] text-[1.02rem] leading-relaxed text-slate">
-            Dhundh maps over 1.1 million road points and more than 2,000 places to stop across Delhi and Lucknow. In
+            Dhundh maps over 1.1 million road points and more than 2,000 places to stop across Delhi and Lucknow, and now covers Navi Mumbai too. In
             Delhi, only {share800} of road length is within 800 m of one. {maxSentence}
           </p>
         </div>

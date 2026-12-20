@@ -35,6 +35,7 @@ from dhundh.metar import parse_metar_raw  # noqa: E402
 STATIONS = {
     "delhi": {"station": "VIDP", "name": "Delhi airport (Palam)", "lat": 28.5665, "lon": 77.1031},
     "lucknow": {"station": "VILK", "name": "Lucknow airport", "lat": 26.7606, "lon": 80.8893},
+    "navi_mumbai": {"station": "VABB", "name": "Mumbai airport (CSMIA)", "lat": 19.0887, "lon": 72.8679},
 }
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 DAYS = 14
@@ -205,7 +206,7 @@ def check_city(city_key, now_utc):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check Open-Meteo visibility forecast against METARs.")
-    parser.add_argument("--cities", nargs="+", default=["delhi", "lucknow"], choices=list(STATIONS))
+    parser.add_argument("--cities", nargs="+", default=list(STATIONS), choices=list(STATIONS))
     parser.add_argument(
         "--out",
         default=os.path.join(REPO_DIR, "src", "data", "visibility_check.json"),

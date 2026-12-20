@@ -32,14 +32,14 @@ export default function StoryFooter() {
             >
               Try it live
             </Link>
-            <span className="text-[12px] text-mist/70">Use your own location in Delhi or Lucknow.</span>
+            <span className="text-[12px] text-mist/70">Use your own location in Delhi, Lucknow or Navi Mumbai.</span>
           </div>
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-4">
           <span className="mono-label text-[10px] text-mist/70">REAL ROUTER RESULTS</span>
         </div>
         <p className="mt-5 max-w-xl text-[0.82rem] leading-relaxed text-mist/70">
-          Delhi and Lucknow, whole cities. Travel times without live traffic. Mapped places only: OpenStreetMap may be
+          Delhi, Lucknow and Navi Mumbai, whole cities. Travel times without live traffic. Mapped places only: OpenStreetMap may be
           missing some, and opening hours are not confirmed. Conditions are for the whole area, not for one road; air
           quality is modelled. Visibility counter is illustrative. Map data © OpenStreetMap contributors.
         </p>

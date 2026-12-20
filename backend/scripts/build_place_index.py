@@ -1,4 +1,4 @@
-"""Build a searchable place index for Delhi and Lucknow from OpenStreetMap.
+"""Build a searchable place index for every city in dhundh/cities.py from OpenStreetMap.
 
 Fetches named places inside each city's router bounding box from an Overpass
 API endpoint (one request per city, with a polite User-Agent and a pause
@@ -29,14 +29,16 @@ import urllib.request
 from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BACKEND_DIR = os.path.join(ROOT, "backend")
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+from dhundh.cities import CITIES as SHARED_CITIES  # noqa: E402
+
 OUT_DIR = os.path.join(ROOT, "public", "data", "places")
 CACHE_DIR = os.path.join(ROOT, "cache")
 
-# (west, south, east, north) — the same boxes the router covers.
-CITIES = {
-    "delhi": {"name": "Delhi", "bbox": (76.84, 28.40, 77.35, 28.88)},
-    "lucknow": {"name": "Lucknow", "bbox": (80.82, 26.74, 81.08, 26.98)},
-}
+# (west, south, east, north) — the same boxes the router covers, from the one shared city list.
+CITIES = {cid: {"name": cfg["name"], "bbox": cfg["bbox"]} for cid, cfg in SHARED_CITIES.items()}
 
 # Overpass mirrors tried in order. maps.mail.ru answers when overpass-api.de is busy.
 ENDPOINTS = [
@@ -388,11 +390,11 @@ def write_index(city, places, out_dir=OUT_DIR):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build the OpenStreetMap place search index.")
-    parser.add_argument("--city", choices=["delhi", "lucknow", "all"], default="all")
+    parser.add_argument("--city", choices=[*CITIES.keys(), "all"], default="all")
     parser.add_argument("--no-cache", action="store_true", help="always fetch a fresh Overpass reply")
     parser.add_argument("--out", default=OUT_DIR)
     args = parser.parse_args(argv)
-    cities = ["delhi", "lucknow"] if args.city == "all" else [args.city]
+    cities = list(CITIES.keys()) if args.city == "all" else [args.city]
     for i, city in enumerate(cities):
         if i > 0:
             time.sleep(5)  # polite pause between cities

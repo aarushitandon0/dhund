@@ -26,12 +26,12 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+from dhundh.cities import CITIES as SHARED_CITIES  # noqa: E402
 from dhundh.graph import DATA_DIR, haversine_m  # noqa: E402
 
-CITY_TILES = {
-    "delhi_full": (4, 4),
-    "lucknow_full": (2, 2),
-}
+# city dir -> initial tile grid, from the one shared city list.
+CITY_TILES = {cfg["dir"]: tuple(cfg["blindspot_tiles"]) for cfg in SHARED_CITIES.values()}
+CITY_DIR_BY_ID = {cid: cfg["dir"] for cid, cfg in SHARED_CITIES.items()}
 MAX_TILE_GZ_BYTES = int(1.5 * 1024 * 1024)
 THRESHOLDS = (300, 800, 1500, 3000)
 

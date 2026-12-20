@@ -1,4 +1,4 @@
-"""Prepare whole-city Dhundh map data (Delhi and Lucknow) in tiles.
+"""Prepare whole-city Dhundh map data (every city in dhundh/cities.py) in tiles.
 
 Downloads the OpenStreetMap drive network and amenities tile by tile (with a
 small overlap), merges the tiles, drops duplicate nodes and edges, then applies
@@ -9,8 +9,12 @@ Writes into backend/data/<city>/: graph.json.gz, stops.geojson,
 node_road.json.gz, reset_A.json, reset_B.json, reset_C.json,
 roads_blindspot_B.geojson.gz and LICENSE-DATA.md.
 
-Run:  .venv/Scripts/python backend/prep/prepare_citywide.py --city delhi_full
-      .venv/Scripts/python backend/prep/prepare_citywide.py --city lucknow_full
+Run:  .venv/Scripts/python backend/prep/prepare_citywide.py --city delhi
+      .venv/Scripts/python backend/prep/prepare_citywide.py --city lucknow
+      .venv/Scripts/python backend/prep/prepare_citywide.py --city navi_mumbai
+
+Downloads are polite: one tile at a time, a pause between requests, a named
+User-Agent, and one retry per tile.
 """
 
 from __future__ import annotations
@@ -19,7 +23,11 @@ import argparse
 import gzip
 import json
 import math
+import os
+import sys
 import time
+import urllib.parse
+import urllib.request
 from datetime import date
 from pathlib import Path
 
@@ -31,25 +39,36 @@ from shapely.ops import unary_union
 
 import prepare_area as pa
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+from dhundh.cities import CITIES as SHARED_CITIES  # noqa: E402
 
-# Whole-city boxes, (left, bottom, right, top) = (west, south, east, north).
+DATA_DIR = BACKEND_DIR / "data"
+
+# Whole-city boxes, (left, bottom, right, top) = (west, south, east, north),
+# all from the one shared city list in backend/dhundh/cities.py.
 CITIES = {
-    "delhi_full": {
-        "bbox": (76.84, 28.40, 77.35, 28.88),
-        "cols": 2,
-        "rows": 2,
-        "overlap": 0.005,
-        "name": "Delhi",
-    },
-    "lucknow_full": {
-        "bbox": (80.82, 26.74, 81.08, 26.98),
-        "cols": 1,
-        "rows": 2,
-        "overlap": 0.005,
-        "name": "Lucknow",
-    },
+    cid: {
+        "bbox": cfg["bbox"],
+        "cols": cfg["tiles"][0],
+        "rows": cfg["tiles"][1],
+        "overlap": cfg["overlap"],
+        "name": cfg["name"],
+        "dir": cfg["dir"],
+    }
+    for cid, cfg in SHARED_CITIES.items()
 }
+
+USER_AGENT = "DhundhPlaceIndex/1.0 (fog-stop route planner; place search index; contact: aarushitandon15@gmail.com)"
+REQUEST_PAUSE_S = 4.0
+# Overpass mirrors tried in order. maps.mail.ru answers when overpass-api.de is busy;
+# the same user agent and form-encoded POST as build_place_index.py are used.
+OVERPASS_ENDPOINTS = [
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+]
+OVERPASS_TIMEOUT_S = 180
 
 _EARTH_R = 6371008.8
 
@@ -83,10 +102,49 @@ def tile_boxes(bbox, cols, rows, overlap):
     return boxes
 
 
+def polite_overpass_request(data):
+    """Form-encoded Overpass POST with fallback mirrors (osmnx's own GET gets 403)."""
+    query = data.get("data") if isinstance(data, dict) else None
+    if not query:
+        raise ValueError("overpass request needs a data query")
+    body = urllib.parse.urlencode({"data": query}).encode("utf-8")
+    last_err = None
+    for endpoint in OVERPASS_ENDPOINTS:
+        for attempt in (1, 2):
+            t0 = time.perf_counter()
+            try:
+                req = urllib.request.Request(
+                    endpoint,
+                    data=body,
+                    method="POST",
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Accept": "application/json",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=OVERPASS_TIMEOUT_S) as res:
+                    raw = res.read()
+                obj = json.loads(raw)
+                if "elements" not in obj:
+                    raise RuntimeError(f"unexpected reply keys: {list(obj)[:5]}")
+                print(f"    overpass {endpoint.split('/')[2]}: {len(obj['elements'])} elements in "
+                      f"{time.perf_counter() - t0:.1f} s", flush=True)
+                return obj
+            except Exception as exc:  # noqa: BLE001 - try the next mirror
+                last_err = exc
+                print(f"    overpass {endpoint.split('/')[2]} attempt {attempt} failed: "
+                      f"{type(exc).__name__}: {str(exc)[:160]}", flush=True)
+                time.sleep(REQUEST_PAUSE_S * attempt)
+    raise last_err
+
+
 def download_tile(bbox, what):
     """Download one tile, retrying once. Returns (result, seconds, error)."""
     last_err = None
     for attempt in (1, 2):
+        if attempt == 2:
+            time.sleep(REQUEST_PAUSE_S * 2)
         t0 = time.perf_counter()
         try:
             if what == "roads":
@@ -232,25 +290,35 @@ def LineString_len(e):
 def prepare_city(city_key):
     cfg = CITIES[city_key]
     bbox = cfg["bbox"]
-    out_dir = DATA_DIR / city_key
+    out_dir = DATA_DIR / cfg["dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"\n===== {cfg['name']} ({city_key}), bbox {bbox}, output {out_dir} =====", flush=True)
 
     t_city = time.perf_counter()
     ox.settings.use_cache = True
+    ox.settings.http_user_agent = USER_AGENT
+    ox.settings.overpass_rate_limit = False
+    ox.settings.requests_timeout = OVERPASS_TIMEOUT_S
+    # Use our own polite form-encoded POST with mirror fallback for every Overpass call.
+    from osmnx import _overpass  # noqa: E402
+
+    _overpass._overpass_request = polite_overpass_request
     boxes = tile_boxes(bbox, cfg["cols"], cfg["rows"], cfg["overlap"])
 
-    # ---- download tiles
+    # ---- download tiles (one at a time, a pause between requests)
     graphs = []
     stop_by_id = {}
     tile_times = []
     for i, tb in enumerate(boxes, 1):
+        if i > 1:
+            time.sleep(REQUEST_PAUSE_S)
         G_tile, sec, err = download_tile(tb, "roads")
         if err is not None:
             raise SystemExit(f"Tile {i} {tb} failed twice: {err}")
         print(f"  tile {i}/{len(boxes)} {tb}: {len(G_tile.nodes)} nodes, "
               f"{len(G_tile.edges)} edges, {sec:.1f} s", flush=True)
         graphs.append(G_tile)
+        time.sleep(REQUEST_PAUSE_S)
         gdf, sec_s, err_s = download_tile(tb, "stops")
         if err_s is not None:
             raise SystemExit(f"Tile {i} {tb} stops failed twice: {err_s}")
@@ -461,10 +529,10 @@ def prepare_city(city_key):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Prepare whole-city Dhundh map data.")
-    parser.add_argument("--city", default="delhi_full", choices=sorted(CITIES))
+    parser.add_argument("--city", default="delhi", choices=sorted(CITIES))
     args = parser.parse_args(argv)
     summary = prepare_city(args.city)
-    out = DATA_DIR / args.city / "prep_summary.json"
+    out = DATA_DIR / CITIES[args.city]["dir"] / "prep_summary.json"
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)
     print(f"\nWrote {out}", flush=True)

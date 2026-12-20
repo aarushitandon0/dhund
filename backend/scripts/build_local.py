@@ -17,12 +17,16 @@ import os
 import shutil
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+from dhundh.cities import LOCAL_CITY_DIRS  # noqa: E402
+
 SRC_PKG = os.path.join(BACKEND_DIR, "dhundh")
 SRC_APP = os.path.join(BACKEND_DIR, "lambda_src", "app.py")
 DATA_SRC = os.path.join(BACKEND_DIR, "data")
 BUILD_DIR = os.path.join(BACKEND_DIR, ".build", "local")
 
-CITY_DIRS = {"delhi": "delhi_full", "lucknow": "lucknow_full"}
+CITY_DIRS = LOCAL_CITY_DIRS
 CITY_FILES = (
     "graph.json.gz",
     "meta.json",

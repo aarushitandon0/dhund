@@ -1,4 +1,4 @@
-"""Write meta.json for each city (delhi, lucknow).
+"""Write meta.json for each city in the shared city list (dhundh/cities.py).
 
 Reads the city's graph (for bbox and snapping) and blindspot_summary.json, checks
 that every preset snaps to a graph node within 300 m (drops any that does not and
@@ -17,6 +17,7 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+from dhundh.cities import CITIES as CITY_LIST  # noqa: E402
 from dhundh.graph import DATA_DIR, MAX_SNAP_M, haversine_m, load_graph  # noqa: E402
 from dhundh.router import LIMITS  # noqa: E402
 
@@ -66,7 +67,28 @@ CITIES = {
         ],
         "default_trip": {"pickup": "Hazratganj", "drop": "Mahanagar"},
     },
+    "navi_mumbai": {
+        "dir": "navi_mumbai_full",
+        "name": "Navi Mumbai",
+        # Positions from OpenStreetMap (Nominatim), one per named area.
+        "presets": [
+            ("Panvel Station", 18.98917, 73.12122),
+            ("Kharghar", 19.02577, 73.05918),
+            ("Vashi", 19.06325, 72.99880),
+            ("Nerul", 19.03359, 73.01816),
+            ("CBD Belapur", 19.01902, 73.03906),
+            ("Airoli", 19.15851, 72.99940),
+            ("Ghansoli", 19.11638, 73.00699),
+            ("Kamothe", 19.01643, 73.08066),
+            ("Kalamboli", 19.03447, 73.11497),
+            ("Ulwe", 18.97114, 73.01249),
+        ],
+        "default_trip": {"pickup": "Panvel Station", "drop": "Kalamboli"},
+    },
 }
+
+# The presets and shared city list must name the same cities.
+assert tuple(CITIES.keys()) == tuple(CITY_LIST.keys()), (tuple(CITIES.keys()), tuple(CITY_LIST.keys()))
 
 
 def main():

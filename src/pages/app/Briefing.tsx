@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppPlan, GapSelection } from '../../data/api';
 import { countSeparateSpots, selectRoute } from '../../data/api';
+import { placeLabel } from '../../lib/placeName';
 
 type Lang = 'hi' | 'en';
 
@@ -16,12 +17,12 @@ function lastPlaceBeforeGap(route: ReturnType<typeof selectRoute>['route']): str
   const places = route.places;
   if (!places || places.length === 0) return null;
   const ordered = [...places].sort((a, b) => a.atM - b.atM);
-  let last: { name: string | null } | null = null;
+  let last: { name: string | null; kind: string } | null = null;
   for (const p of ordered) {
     if (p.atM <= route.gapStartM + 1) last = p;
   }
-  if (!last || !last.name || !last.name.trim()) return null;
-  return last.name.trim();
+  if (!last) return null;
+  return placeLabel(last.name, last.kind);
 }
 
 function buildBrief(lang: Lang, v: BriefValues): string {

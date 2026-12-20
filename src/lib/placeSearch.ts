@@ -1,5 +1,5 @@
 /**
- * OpenStreetMap place search for Delhi and Lucknow.
+ * OpenStreetMap place search for every covered city (the city list comes from the API).
  *
  * The index is a compressed static file per city (`/data/places/<city>.json.gz`)
  * built by `backend/scripts/build_place_index.py`. It is loaded only when a

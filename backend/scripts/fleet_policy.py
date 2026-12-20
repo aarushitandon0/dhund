@@ -29,11 +29,12 @@ BACKEND_DIR = os.path.dirname(HERE)
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+from dhundh.cities import LOCAL_CITY_DIRS  # noqa: E402
 from dhundh.graph import haversine_m, load_graph  # noqa: E402
 from dhundh.plan import NoRouteError, PlanError, plan, recommend, separate_spots  # noqa: E402
 
 DATA_DIR = os.path.join(BACKEND_DIR, "data")
-CITY_DIRS = {"delhi": "delhi_full", "lucknow": "lucknow_full"}
+CITY_DIRS = LOCAL_CITY_DIRS
 TRIPS_PER_CITY = 100
 SEED = 20261218
 STRAIGHT_MIN_M = 1500.0
@@ -226,7 +227,7 @@ def main(argv=None):
 
     # Up to 3 processes: Delhi in two chunks, Lucknow in one.
     tasks = []
-    for city_index, city in enumerate(("delhi", "lucknow")):
+    for city_index, city in enumerate(CITY_DIRS):
         if city == "delhi":
             half = args.trips // 2
             chunks = [(0, half), (1, args.trips - half)]
@@ -249,7 +250,7 @@ def main(argv=None):
             results.append(res)
 
     cities = {}
-    for city in ("delhi", "lucknow"):
+    for city in CITY_DIRS:
         cities[city] = _aggregate_city([r for r in results if r["city"] == city])
 
     payload = {

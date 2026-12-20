@@ -29,6 +29,7 @@ Resources:
           - http://localhost:5173
           - http://127.0.0.1:5173
           - https://main.d31dwdzob9jme5.amplifyapp.com
+          - https://dhundh.d31dwdzob9jme5.amplifyapp.com
           - !Ref ExtraOrigin
         AllowMethods:
           - GET

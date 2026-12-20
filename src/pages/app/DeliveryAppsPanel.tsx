@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
-import type { ApiError, AppPlan, CityInfo, LatLon } from '../../data/api';
-import { roundCoord } from '../../data/api';
-import { formatClock, formatGap } from '../../data/dhundh';
+import type { ApiError, AppPlan, CityInfo, GapSelection, LatLon } from '../../data/api';
+import { countSeparateSpots, roundCoord, selectRoute } from '../../data/api';
+import { formatGap } from '../../data/dhundh';
 import fleetRaw from '../../data/fleet_policy.json';
 import pauseHistoryRaw from '../../data/pause_history.json';
 import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import type { FieldValue } from './PlaceField';
 import { FOG_BANDS, formatBandLimit, type FogBandLimits } from '../../lib/fogBands';
+import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 
 const STEPS = [0, 2, 4, 6, 8, 10] as const;
 
@@ -107,9 +108,9 @@ function fmtExtraMinutes(min: number): string {
   return min.toFixed(1);
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
+function Card({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
   return (
-    <div className="rounded-xl border border-white/8 bg-white/[0.03] p-3">
+    <div data-testid={testId} className="rounded-xl border border-white/8 bg-white/[0.03] p-3">
       <div className="mono-label text-[12px] text-sky">{title}</div>
       <p className="mt-1.5 text-[14px] leading-snug text-frost">{children}</p>
     </div>
@@ -131,6 +132,8 @@ export default function DeliveryAppsPanel({
   onPauseBelowM,
   fogBandLimits,
   onFogBandLimits,
+  gapSel,
+  chosenByHand,
 }: {
   city: CityInfo;
   pickup: FieldValue | null;
@@ -146,6 +149,8 @@ export default function DeliveryAppsPanel({
   onPauseBelowM: (n: number) => void;
   fogBandLimits: FogBandLimits;
   onFogBandLimits: (updater: (prev: FogBandLimits) => FogBandLimits) => void;
+  gapSel: GapSelection;
+  chosenByHand: boolean;
 }) {
   const cityData = fleet.cities[city.id] ?? null;
   const limitData = cityData ? (cityData.limits[String(extraMinutes)] ?? null) : null;
@@ -155,6 +160,23 @@ export default function DeliveryAppsPanel({
   const pauseStep = PAUSE_STEPS.find((p) => p.value === pauseBelowM) ?? PAUSE_STEPS[0];
   const pauseCity = pauseHistory.cities[city.id] ?? null;
   const pauseLimit = pauseBelowM > 0 && pauseCity ? (pauseCity.limits[String(pauseBelowM)] ?? null) : null;
+
+  // The same selected route and numbers as the map, Planner, Rider, Customer and trip line.
+  const view = plan
+    ? computeTripView({
+        plan,
+        gapSel,
+        departureMin,
+        deliveryExtra: extraMinutes,
+        rideActive: false,
+        chosenByHand,
+        pickupName: pickup?.name ?? null,
+        dropName: drop?.name ?? null,
+      })
+    : null;
+  const selected = plan ? selectRoute(plan, gapSel) : null;
+  const selectedSpots = selected?.route.places ? countSeparateSpots(selected.route.places) : null;
+  const held = Boolean(view?.held);
 
   const requestBody: {
     city: string;
@@ -251,7 +273,8 @@ export default function DeliveryAppsPanel({
           </div>
         )}
         <p className="mt-2 text-[12px] leading-relaxed text-mist/70">
-          One airport reading for the whole city, not for each road. Riders should not lose pay for held time.
+          This is the one control for holding orders. One airport reading for the whole city, not for each road. Riders
+          should not lose pay for held time.
         </p>
       </section>
 
@@ -277,7 +300,7 @@ export default function DeliveryAppsPanel({
                   <div className="text-[14px] text-frost">{b.label}</div>
                   <div className="mono-num text-[12px] text-mist/65">
                     {b.rangeText}
-                    {b.holdOrders ? ' · hold new orders' : ''}
+                    {b.holdOrders ? ' · suggests holding new orders (use the hold rule above)' : ''}
                   </div>
                 </div>
                 <select
@@ -349,42 +372,50 @@ export default function DeliveryAppsPanel({
 
       <section aria-label="Simulated trips" className="holo rounded-xl p-4">
         {limitData && cityData ? (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-            <div>
-              <div className="mono-label text-[12px] text-mist/75">Trips with a better route</div>
-              <div className="mono-num mt-1.5 text-[1.9rem] font-medium leading-none text-frost">
-                {limitData.changed} <span className="text-[1rem] text-mist/70">of {cityData.trips}</span>
+          <>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+              <div>
+                <div className="mono-label text-[12px] text-mist/75">Trips with a better route</div>
+                <div className="mono-num mt-1.5 text-[1.9rem] font-medium leading-none text-frost">
+                  {limitData.changed} <span className="text-[1rem] text-mist/70">of {cityData.trips}</span>
+                </div>
+              </div>
+              <div className="border-l border-white/10 pl-4">
+                <div className="mono-label text-[12px] text-mist/75">Average extra time per trip</div>
+                <div className="mono-num mt-1.5 text-[1.9rem] font-medium leading-none text-frost">
+                  +{limitData.avg_extra_minutes.toFixed(1)} <span className="text-[1rem] text-mist/70">min</span>
+                </div>
+              </div>
+              <div className="border-t border-white/10 pt-3.5">
+                <div className="mono-label text-[12px] text-mist/75">Average extra distance per trip</div>
+                <div className="mono-num mt-1.5 text-[1.9rem] font-medium leading-none text-frost">
+                  +{limitData.avg_extra_km.toFixed(2)} <span className="text-[1rem] text-mist/70">km</span>
+                </div>
+              </div>
+              <div className="border-l border-t border-white/10 pl-4 pt-3.5">
+                <div className="mono-label text-[12px] text-mist/75">Typical longest gap: before → after</div>
+                <div className="mono-num mt-1.5 text-[1.35rem] font-medium leading-tight text-gap">
+                  {(limitData.median_gap_before / 1000).toFixed(1)} km →{' '}
+                  {(limitData.median_gap_after / 1000).toFixed(1)} km
+                </div>
               </div>
             </div>
-            <div className="border-l border-white/10 pl-4">
-              <div className="mono-label text-[12px] text-mist/75">Average extra time per trip</div>
-              <div className="mono-num mt-1.5 text-[1.9rem] font-medium leading-none text-frost">
-                +{limitData.avg_extra_minutes.toFixed(1)} <span className="text-[1rem] text-mist/70">min</span>
-              </div>
-            </div>
-            <div className="border-t border-white/10 pt-3.5">
-              <div className="mono-label text-[12px] text-mist/75">Average extra distance per trip</div>
-              <div className="mono-num mt-1.5 text-[1.9rem] font-medium leading-none text-frost">
-                +{limitData.avg_extra_km.toFixed(2)} <span className="text-[1rem] text-mist/70">km</span>
-              </div>
-            </div>
-            <div className="border-l border-t border-white/10 pl-4 pt-3.5">
-              <div className="mono-label text-[12px] text-mist/75">Typical longest gap: before → after</div>
-              <div className="mono-num mt-1.5 text-[1.35rem] font-medium leading-tight text-gap">
-                {(limitData.median_gap_before / 1000).toFixed(1)} km →{' '}
-                {(limitData.median_gap_after / 1000).toFixed(1)} km
-              </div>
-            </div>
-          </div>
+            <p className="mt-3 text-[12px] leading-relaxed text-mist/70">
+              {cityData.trips} simulated trips for {city.name}, not real orders. Measured without parking areas.
+            </p>
+          </>
         ) : (
-          <p className="text-[14px] text-mist/75">No simulated-trip numbers for this city yet.</p>
+          <p className="text-[14px] text-mist/75">
+            No simulated-trip numbers for {city.name} yet, so none are shown.
+          </p>
         )}
-        <p className="mt-3 text-[12px] leading-relaxed text-mist/70">
-          100 simulated trips per city, not real orders. Measured without parking areas.
-        </p>
       </section>
 
-      <section aria-label="Current trip under the rule">
+      <section
+        aria-label="Current trip under the rule"
+        data-view="delivery"
+        {...(view ? tripDataAttrs(view) : {})}
+      >
         <h3 className="mb-2 text-[15px] font-medium text-frost">This trip under the same rule</h3>
         {error ? (
           isUnreachable(error) ? (
@@ -396,27 +427,62 @@ export default function DeliveryAppsPanel({
           )
         ) : !pickup || !drop ? (
           <p className="text-[14px] text-mist/75">Pick a pickup and a drop to apply the rule.</p>
-        ) : loading && !rec ? (
+        ) : loading && !view ? (
           <p role="status" className="text-[14px] text-mist/80">
             Applying the rule…
           </p>
-        ) : rec ? (
+        ) : view && selected ? (
           <>
             <div className="flex flex-col gap-2">
               <Card title="App">
                 Sends pickup ({pickup.name}), drop ({drop.name}) and the limit ({extraMinutes} extra minutes allowed).
               </Card>
-              <Card title="Rider">
-                {rec.changed
-                  ? `Gets one route before leaving: ${rec.minutes} min, longest gap ${formatGap(rec.longest_gap_m)}, ${rec.spots} separate ${rec.spots === 1 ? 'spot' : 'spots'}.`
-                  : `Fastest route kept: ${rec.minutes} min, longest gap ${formatGap(rec.longest_gap_m)}, ${rec.spots} separate ${rec.spots === 1 ? 'spot' : 'spots'}.`}
+              <Card title="Rider" testId="rule-rider-card">
+                {view.routeLabel}: {view.minutes} min, longest gap {formatGap(view.gapM)}
+                {selectedSpots !== null ? `, ${selectedSpots} separate ${selectedSpots === 1 ? 'spot' : 'spots'}` : ''}.
               </Card>
-              <Card title="Customer">
-                {rec.changed
-                  ? `Arriving ${formatClock(departureMin + rec.minutes)} · +${fmtExtraMinutes(rec.extra_minutes)} min for the fog route`
-                  : `Arriving ${formatClock(departureMin + rec.minutes)} · fastest route kept`}
+              <Card title="Customer" testId="rule-customer-card">
+                {held
+                  ? (view.heldText ?? 'Orders are paused for thick fog.')
+                  : `${`Arriving ${view.arrivalClock}`} · ${
+                      selected.extraMinutes > 0
+                        ? `+${fmtExtraMinutes(selected.extraMinutes)} min for the fog route`
+                        : 'fastest route kept'
+                    }`}
               </Card>
             </div>
+            {held && (
+              <p
+                role="status"
+                className="mt-2 rounded-xl border border-ember/40 bg-ember/10 px-3 py-2 text-[13px] leading-snug text-frost"
+              >
+                {view.heldText}
+              </p>
+            )}
+            {view.chosenByHand && (
+              <p
+                role="status"
+                data-testid="rule-manual-note"
+                className={`mt-2 rounded-xl border px-3 py-2 text-[13px] leading-snug text-frost ${
+                  view.breaksRule ? 'border-gap/50 bg-gap/10' : 'border-sky/35 bg-sky/10'
+                }`}
+              >
+                {view.breaksRule ? (
+                  <>
+                    Chosen by hand. This route adds +{fmtExtraMinutes(selected.extraMinutes)} min, more than the{' '}
+                    {extraMinutes} min the company rule allows.
+                  </>
+                ) : (
+                  <>Chosen by hand. This route is within the {extraMinutes} min rule.</>
+                )}
+                {rec && view.differsFromRecommended && (
+                  <>
+                    {' '}
+                    The rule recommends {rec.minutes} min, longest gap {formatGap(rec.longest_gap_m)}.
+                  </>
+                )}
+              </p>
+            )}
             {loading && (
               <p role="status" className="mt-2 text-[12px] text-mist/70">
                 Updating…

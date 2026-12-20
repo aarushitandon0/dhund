@@ -7,6 +7,7 @@
  * `adaptPlan` / `selectRoute` / `defaultSelection` helpers `/app` uses.
  */
 import raw from './story.json';
+import { formatGap, formatMinutes } from '../lib/format';
 import {
   adaptPlan,
   defaultSelection,
@@ -324,7 +325,7 @@ export async function getBlindSpots(pickup: Place, drop: Place): Promise<BlindSp
   };
 }
 
-/** The road farthest from a mapped place to stop across both cities, with its city name. */
+/** The road farthest from a mapped place to stop across the captured story cities, with its city name. */
 export function getBlindSpotWorst(): { distM: number; city: string } | null {
   let best: { distM: number; city: string } | null = null;
   for (const c of story.cities.cities) {
@@ -480,32 +481,8 @@ export function getRideSteps(plan: RoutePlan): RideStep[] {
 }
 
 // ---------------------------------------------------------------------------
-// Formatting helpers
+// Formatting helpers (defined in lib/format.ts so tests can import them alone)
 // ---------------------------------------------------------------------------
-
-/** "450 m" / "2.8 km" — gaps are shown rounded to 10 m below 1 km. */
-export function formatGap(m: number): string {
-  const v = Math.max(0, m);
-  if (v >= 1000) return `${(v / 1000).toFixed(1)} km`;
-  return `${Math.round(v / 10) * 10} m`;
-}
-
-/** "1.5 km" / "800 m" — gap limits from the data. */
-export function formatLimit(m: number): string {
-  if (m >= 1000) return `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km`;
-  return `${m} m`;
-}
-
-export function formatMinutes(min: number): string {
-  return `${Math.max(0, Math.round(min))} min`;
-}
-
-/** Minutes after midnight -> "6:14". */
-export function formatClock(minutesAfterMidnight: number): string {
-  const total = Math.round(minutesAfterMidnight);
-  const h = Math.floor(total / 60) % 24;
-  const m = total % 60;
-  return `${h}:${String(m).padStart(2, '0')}`;
-}
+export { formatClock, formatGap, formatLimit, formatMinutes } from '../lib/format';
 
 export * from './api';

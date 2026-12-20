@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PlanPlace, WireReport } from '../../data/api';
 import { formatGap } from '../../data/dhundh';
+import { placeLabel } from '../../lib/placeName';
 import type { ReportTarget } from './PlannerPanel';
 
 interface PlaceCardProps {
@@ -52,7 +53,7 @@ export default function PlaceCard({
   return (
     <div
       role="dialog"
-      aria-label={`Place ${number}: ${place.name ?? 'Unnamed'}`}
+      aria-label={`Place ${number}: ${placeLabel(place.name, place.kind)}`}
       className="pointer-events-auto w-[min(300px,calc(100vw-24px))] rounded-xl border border-ember/40 bg-night/95 p-3.5 text-frost shadow-xl backdrop-blur-sm"
     >
       <div className="flex items-start justify-between gap-3">
@@ -61,7 +62,7 @@ export default function PlaceCard({
             {number}. {kindName(place.kind)}
           </div>
           <div className="mt-0.5 text-[15px] font-medium leading-snug text-frost">
-            {place.name ?? 'Unnamed place'}
+            {placeLabel(place.name, place.kind)}
           </div>
         </div>
         <button

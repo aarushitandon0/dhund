@@ -1,6 +1,5 @@
 import type { AppPlan, GapSelection } from '../../data/api';
-import { buildPaths, formatBackupLimit, isBackupSelection, isHelpSelection, pathForSelection, selectRoute } from '../../data/api';
-import { formatClock, formatLimit } from '../../data/dhundh';
+import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 
 interface SharedTripLineProps {
   pickupName: string | null;
@@ -13,6 +12,7 @@ interface SharedTripLineProps {
   rideActive: boolean;
   rideKind: 'sim' | 'live' | null;
   delivered: boolean;
+  chosenByHand: boolean;
 }
 
 /** One small line at the top of every view: pickup, drop, chosen route, arrival. */
@@ -26,22 +26,19 @@ export default function SharedTripLine({
   rideActive,
   rideKind,
   delivered,
+  chosenByHand,
 }: SharedTripLineProps) {
   if (!plan) return null;
-  const sel = selectRoute(plan, gapSel);
-  const paths = buildPaths(plan);
-  const path = pathForSelection(paths, gapSel);
-  const routeName =
-    isHelpSelection(gapSel) || isBackupSelection(gapSel)
-      ? path
-        ? `Path ${path.letter}${isBackupSelection(gapSel) && path.backupLimitM ? ` · holds ${formatBackupLimit(path.backupLimitM)}` : ''}`
-        : 'Dhundh'
-      : sel.isFastest
-        ? 'Fastest'
-        : typeof gapSel === 'number'
-          ? `Dhundh · ${formatLimit(gapSel)} limit`
-          : 'Dhundh';
-  const arrival = formatClock(departureMin + sel.route.minutes);
+  const view = computeTripView({
+    plan,
+    gapSel,
+    departureMin,
+    deliveryExtra,
+    rideActive,
+    chosenByHand,
+    pickupName,
+    dropName,
+  });
   const status = delivered
     ? 'Delivered'
     : rideActive
@@ -53,6 +50,8 @@ export default function SharedTripLine({
     <div
       role="status"
       aria-label="Current trip"
+      data-view="trip-line"
+      {...tripDataAttrs(view)}
       className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-[12px] leading-snug text-mist/85"
     >
       <span className="min-w-0 truncate">
@@ -65,11 +64,30 @@ export default function SharedTripLine({
       <span aria-hidden="true" className="text-mist/40">
         ·
       </span>
-      <span className="text-sky">{routeName}</span>
-      <span aria-hidden="true" className="text-mist/40">
-        ·
-      </span>
-      <span className="mono-num">Arrive {arrival}</span>
+      <span className="text-sky">{view.routeName}</span>
+      {view.chosenByHand && (
+        <>
+          <span aria-hidden="true" className="text-mist/40">
+            ·
+          </span>
+          <span className="text-ember">Chosen by hand</span>
+        </>
+      )}
+      {view.held ? (
+        <>
+          <span aria-hidden="true" className="text-mist/40">
+            ·
+          </span>
+          <span className="text-ember">{view.heldText}</span>
+        </>
+      ) : (
+        <>
+          <span aria-hidden="true" className="text-mist/40">
+            ·
+          </span>
+          <span className="mono-num">Arrive {view.arrivalClock}</span>
+        </>
+      )}
       {deliveryExtra > 0 && (
         <>
           <span aria-hidden="true" className="text-mist/40">

@@ -20,7 +20,6 @@ import {
   buildPaths,
   clearPlanCache,
   closedPlaceGap,
-  defaultSelection,
   getCities,
   getHealth,
   getPlan,
@@ -92,8 +91,12 @@ import MapControls, { type ViewMode } from './app/MapControls';
 import RideHud from './app/RideHud';
 import LiveHud, { type LiveHudState } from './app/LiveHud';
 import SharedTripLine from './app/SharedTripLine';
+import CustomerSeesCard from './app/CustomerSeesCard';
+import { usingAwsStyle } from '../lib/mapStyle';
 import { loadConditions } from './app/ConditionsBlock';
 import { defaultFogBandLimits, type FogBandLimits } from '../lib/fogBands';
+import { placeLabel } from '../lib/placeName';
+import { computeTripView, recommendedSelection, sameRoute, tripDataAttrs } from '../lib/tripView';
 import { labelForCoord, type FieldKey, type FieldValue } from './app/PlaceField';
 
 type Tab = 'planner' | 'rider' | 'customer' | 'blind' | 'delivery';
@@ -130,6 +133,7 @@ interface RideEngine {
   prevView: ViewMode;
   pulseStop: { pos: LngLat; t0: number } | null;
   toastName: string | null;
+  toastKind: string | null;
   toastUntil: number;
   lastHud: number;
   lastLineUpdate: number;
@@ -202,6 +206,14 @@ function snapHeight(snap: SheetSnap, vh: number): number {
   return Math.round(vh * 0.9);
 }
 
+/** "Delhi, Lucknow and Navi Mumbai" from the live city list (never hard-coded). */
+function cityNamesText(list: CityInfo[] | null): string {
+  const names = (list ?? []).map((c) => c.name);
+  if (names.length === 0) return 'the covered cities';
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 function defaultTrip(c: CityInfo): { pickup: FieldValue; drop: FieldValue } {
   const find = (name: string) => c.presets.find((p) => p.name === name) ?? c.presets[0];
   const p = find(c.default_trip.pickup);
@@ -255,7 +267,7 @@ function placesFC(
         type: 'Feature' as const,
         properties: {
           id: p.id,
-          name: p.name ?? 'Unnamed',
+          name: placeLabel(p.name, p.kind),
           kind: p.kind,
           hoursConfirmed: p.hoursTagged247,
           closed,
@@ -309,12 +321,11 @@ export default function AppPage() {
   const [highlightedPlaceId, setHighlightedPlaceId] = useState<string | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [cardPos, setCardPos] = useState<{ x: number; y: number } | null>(null);
-  // C3: delivery-app rule tab
+  // C3: delivery-app rule tab. One plan serves every view: the rule is sent
+  // with the main /plan call and the recommended route is selected from it.
   const [deliveryExtra, setDeliveryExtra] = useState(6);
-  const [rulePlan, setRulePlan] = useState<AppPlan | null>(null);
-  const [ruleLoading, setRuleLoading] = useState(false);
-  const [ruleError, setRuleError] = useState<ApiError | null>(null);
-  const [ruleRetryTick, setRuleRetryTick] = useState(0);
+  // True when the rider picked another route by hand in the Planner.
+  const [chosenByHand, setChosenByHand] = useState(false);
   const [armed, setArmed] = useState<FieldKey | null>(null);
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoMsg, setGeoMsg] = useState<string | null>(null);
@@ -351,6 +362,7 @@ export default function AppPage() {
   const [rideFollow, setRideFollow] = useState(true);
   const [rideSpeed, setRideSpeed] = useState(8);
   const [rideLabel, setRideLabel] = useState('');
+  const [customerCardOpen, setCustomerCardOpen] = useState(true);
 
   // demo / live choice panel and live follow-mode status
   const [choiceDismissed, setChoiceDismissed] = useState(() => {
@@ -385,6 +397,17 @@ export default function AppPage() {
   const cityListRef = useRef<CityInfo[] | null>(null);
   cityListRef.current = cityList;
   const reqSeq = useRef(0);
+  const deliveryExtraRef = useRef(deliveryExtra);
+  deliveryExtraRef.current = deliveryExtra;
+  const chosenByHandRef = useRef(chosenByHand);
+  chosenByHandRef.current = chosenByHand;
+  // What the last plan was fetched for, so a rule change can select its recommended route.
+  const planKeyRef = useRef('');
+  // City, pickup, drop and definition of the plan on screen; when that changes,
+  // the old plan is cleared so it is never shown under a new trip's names.
+  const tripKeyRef = useRef('');
+  // Set when the selection change comes from the rule, not from a hand pick.
+  const autoSelRef = useRef(false);
   const blindStateRef = useRef(createBlindTileState());
   const clickHandlerRef = useRef<(ll: LngLat) => void>(() => {});
   const highlightRef = useRef<(id: string | null) => void>(() => {});
@@ -509,6 +532,8 @@ export default function AppPage() {
   // ---- planning (debounced 300 ms, all limits in one /plan reply) ----------
   useEffect(() => {
     if (!cityId || !pickup || !drop) {
+      tripKeyRef.current = '';
+      setPlan(null);
       setLoading(false);
       return;
     }
@@ -525,6 +550,12 @@ export default function AppPage() {
       );
       return;
     }
+    const tripKey = `${cityId}|${pickup.coord[0]},${pickup.coord[1]}|${drop.coord[0]},${drop.coord[1]}|${definition}`;
+    if (tripKeyRef.current !== tripKey) {
+      tripKeyRef.current = tripKey;
+      setPlan(null);
+      setLoading(true);
+    }
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const seq = ++reqSeq.current;
@@ -536,12 +567,25 @@ export default function AppPage() {
           { lat: pickup.coord[1], lon: pickup.coord[0] },
           { lat: drop.coord[1], lon: drop.coord[0] },
           definition,
+          deliveryExtra,
+          deliveryPause > 0 ? deliveryPause : undefined,
         );
         if (cancelled || seq !== reqSeq.current) return;
         const cName = cityListRef.current?.find((c) => c.id === cityId)?.name ?? '';
         const adapted = adaptPlan(wire, cName);
+        const key = `${cityId}|${pickup.coord[0]},${pickup.coord[1]}|${drop.coord[0]},${drop.coord[1]}|${definition}|${retryTick}|${deliveryExtra}`;
+        const changed = planKeyRef.current !== key;
+        planKeyRef.current = key;
         setPlan(adapted);
-        setGapSel(defaultSelection(adapted));
+        if (changed) {
+          // The rule (or the trip) changed: select the route it recommends everywhere.
+          autoSelRef.current = true;
+          setGapSel(recommendedSelection(adapted, deliveryExtra));
+          setChosenByHand(false);
+          window.setTimeout(() => {
+            autoSelRef.current = false;
+          }, 80);
+        }
       } catch (e) {
         if (cancelled || seq !== reqSeq.current) return;
         setError(toApiError(e));
@@ -553,7 +597,7 @@ export default function AppPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [cityId, pickup, drop, retryTick, definition]);
+  }, [cityId, pickup, drop, retryTick, definition, deliveryExtra, deliveryPause]);
 
   // ---- airport visibility for "Match today's fog" (same cached /conditions call) ----
   const conditionsFeature = healthFeatures.includes('conditions');
@@ -619,7 +663,6 @@ export default function AppPage() {
         clearPlanCache();
         setReportsTick((n) => n + 1);
         setRetryTick((n) => n + 1);
-        setRuleRetryTick((n) => n + 1);
       } catch (e) {
         setError(toApiError(e));
       }
@@ -645,53 +688,6 @@ export default function AppPage() {
     setHighlightedPlaceId(null);
     setSelectedPlaceId(null);
   }, [plan, gapSel, cityId, pickup, drop, tab]);
-
-  // C3: fetch the plan with the delivery-app rule for the chosen extra-minutes step
-  useEffect(() => {
-    if (tab !== 'delivery' || !cityId || !pickup || !drop) {
-      setRuleLoading(false);
-      return;
-    }
-    const maxTripM = cityListRef.current?.find((c) => c.id === cityId)?.max_trip_m ?? 8000;
-    if (haversine(pickup.coord, drop.coord) > maxTripM) {
-      setRuleLoading(false);
-      setRulePlan(null);
-      setRuleError(
-        new ApiError(
-          'too_far',
-          `This trip is longer than Dhundh plans for now (${Math.round(maxTripM / 1000)} km).`,
-        ),
-      );
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      setRuleLoading(true);
-      setRuleError(null);
-      try {
-        const wire = await getPlan(
-          cityId,
-          { lat: pickup.coord[1], lon: pickup.coord[0] },
-          { lat: drop.coord[1], lon: drop.coord[0] },
-          definition,
-          deliveryExtra,
-          deliveryPause > 0 ? deliveryPause : undefined,
-        );
-        if (cancelled) return;
-        const cName = cityListRef.current?.find((c) => c.id === cityId)?.name ?? '';
-        setRulePlan(adaptPlan(wire, cName));
-      } catch (e) {
-        if (cancelled) return;
-        setRuleError(toApiError(e));
-      } finally {
-        if (!cancelled) setRuleLoading(false);
-      }
-    }, 300);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [tab, cityId, pickup, drop, definition, deliveryExtra, deliveryPause, ruleRetryTick]);
 
   // B4 preview: longest gap when the chosen place is closed, from place_spans
   const selectedRoute = useMemo(() => (plan ? selectRoute(plan, gapSel) : null), [plan, gapSel]);
@@ -738,7 +734,10 @@ export default function AppPage() {
       remainingMin: arrived ? 0 : Math.round(eng.route.minutes * (1 - progress)),
       progress,
       arrived,
-      toast: !arrived && eng.toastName && now < eng.toastUntil ? `Passed: ${eng.toastName}` : null,
+      toast:
+        !arrived && eng.toastName && now < eng.toastUntil
+          ? `Passed: ${placeLabel(eng.toastName, eng.toastKind)}`
+          : null,
       totalMinutes: Math.round(eng.route.minutes),
       longestGapM: eng.route.longestGapM,
       arrivalClock: formatClock(departureMinRef.current + eng.route.minutes),
@@ -805,6 +804,7 @@ export default function AppPage() {
         const atLineM = (st.atM / distanceM) * eng.line.total;
         eng.pulseStop = { pos: pointAt(eng.line, atLineM), t0: now };
         eng.toastName = st.name;
+        eng.toastKind = st.kind;
         eng.toastUntil = now + 2000;
       }
     }
@@ -992,7 +992,7 @@ export default function AppPage() {
         const inside = list.find((c) => insideBbox(coord, c.bbox));
         if (!inside) {
           setLiveStage('outside');
-          setLiveMsg('Dhundh covers Delhi and Lucknow for now.');
+          setLiveMsg(`Dhundh covers ${cityNamesText(cityListRef.current)} for now.`);
           return;
         }
         const accuracy = Math.round(pos.coords.accuracy);
@@ -1157,7 +1157,7 @@ export default function AppPage() {
         offRoute,
         canReplan: offRoute && stationary && !live.arrived,
         arrived: live.arrived,
-        message: outside ? 'Dhundh covers Delhi and Lucknow for now.' : null,
+        message: outside ? `Dhundh covers ${cityNamesText(cityListRef.current)} for now.` : null,
       });
     }
     // Once stopped off-route for a few seconds, enable "Plan again from here"
@@ -1339,7 +1339,7 @@ export default function AppPage() {
     const list = cityListRef.current ?? [];
     const inside = list.find((c) => insideBbox(coord, c.bbox));
     if (!inside) {
-      setLiveMsg('Dhundh covers Delhi and Lucknow for now.');
+      setLiveMsg(`Dhundh covers ${cityNamesText(cityListRef.current)} for now.`);
       return;
     }
     const oldDrop = dropRef.current;
@@ -1412,6 +1412,7 @@ export default function AppPage() {
       prevView,
       pulseStop: null,
       toastName: null,
+      toastKind: null,
       toastUntil: 0,
       lastHud: 0,
       lastLineUpdate: 0,
@@ -1449,6 +1450,7 @@ export default function AppPage() {
     setRideArrived(false);
     setRideFollow(true);
     setRideSpeed(8);
+    setCustomerCardOpen(true);
     setRideLabel(
       `Riding: ${pathName} · ${sel.route.distanceKm.toFixed(1)} km · ${formatMinutes(sel.route.minutes)}`,
     );
@@ -1545,8 +1547,14 @@ export default function AppPage() {
     }
   };
 
-  // changing the slider, city, pickup or drop mid-ride ends the ride first
+  // changing the city, pickup or drop mid-ride ends the ride first. A route
+  // change picked by hand also ends it; a change selected by the company rule
+  // does not touch a ride that has already started (the rule is for new orders).
   useEffect(() => {
+    if (autoSelRef.current) {
+      autoSelRef.current = false;
+      return;
+    }
     if (rideEngineRef.current?.active || liveEngineRef.current) endRideRef.current();
     setRideDelivered(false);
   }, [gapSel, cityId, pickup, drop]);
@@ -1763,6 +1771,15 @@ export default function AppPage() {
     const markers: maplibregl.Marker[] = [];
     const show = tab !== 'blind' && !!plan && !rideActive;
     if (show && plan) {
+      const kindOf = new Map<string, string>();
+      for (const list of [
+        plan.fastest.places,
+        ...plan.options.map((o) => o.places),
+        ...plan.helpRoutes.map((r) => r.places),
+        ...plan.backupRoutes.map((r) => r.places),
+      ]) {
+        for (const pl of list ?? []) if (!kindOf.has(pl.id)) kindOf.set(pl.id, pl.kind);
+      }
       for (const p of plan.placesLeftOut) {
         const cached = reportedCoordsRef.current[p.id];
         if (!cached) continue;
@@ -1779,7 +1796,7 @@ export default function AppPage() {
         label.className = 'mono-label';
         label.style.cssText =
           'font-size:10px;padding:3px 6px;border-radius:5px;background:rgba(11,18,32,0.88);color:#C9D6E3;border:1px solid rgba(91,107,128,0.7);white-space:nowrap';
-        label.textContent = `${p.name ?? 'Unnamed place'} · reported ${statusText} ${mins} min ago`;
+        label.textContent = `${placeLabel(p.name, kindOf.get(p.id))} · reported ${statusText} ${mins} min ago`;
         el.append(dot, label);
         const marker = new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat(cached.coord).addTo(map);
         markers.push(marker);
@@ -1862,6 +1879,20 @@ export default function AppPage() {
       sel.route.geometry.length > 1 ? midpoint(sel.route.geometry, 0.82) : null,
       show,
     );
+    // the map's route label carries the same canonical trip values as every view
+    const mapView = computeTripView({
+      plan,
+      gapSel,
+      departureMin: departureMinRef.current,
+      deliveryExtra: deliveryExtraRef.current,
+      rideActive: false,
+      chosenByHand: chosenByHandRef.current,
+      pickupName: pickup?.name ?? null,
+      dropName: drop?.name ?? null,
+    });
+    fl.dhundh.el.setAttribute('data-view', 'map');
+    fl.dhundh.el.removeAttribute('data-arrival');
+    for (const [k, v] of Object.entries(tripDataAttrs(mapView))) fl.dhundh.el.setAttribute(k, v);
     set(
       fl.fastestGap,
       `${formatGap(fast.longestGapM)} without a mapped place`,
@@ -1883,7 +1914,7 @@ export default function AppPage() {
           : null,
       show && (closedPreview ? previewGeom !== null : showDhundhGap),
     );
-  }, [plan, gapSel, tab, mapReady, rideActive, closedPreview, previewGapGeometry]);
+  }, [plan, gapSel, tab, mapReady, rideActive, closedPreview, previewGapGeometry, departureMin, deliveryExtra, chosenByHand, pickup, drop]);
 
   // keep route and gap labels from overlapping each other
   const declutterLabels = useCallback(() => {
@@ -2156,7 +2187,9 @@ export default function AppPage() {
         const list = cityListRef.current ?? [];
         const inside = list.find((c) => insideBbox(coord, c.bbox));
         if (!inside) {
-          setGeoMsg('Dhundh covers Delhi and Lucknow for now. Pick a place on the map or search for one.');
+          setGeoMsg(
+            `Dhundh covers ${cityNamesText(cityListRef.current)} for now. Pick a place on the map or search for one.`,
+          );
           return;
         }
         const accuracy = Math.round(pos.coords.accuracy);
@@ -2200,6 +2233,19 @@ export default function AppPage() {
     setPickup(drop);
     setDrop(pickup);
   }, [pickup, drop]);
+
+  /** A route picked by hand in the Planner (slider, path list, chart or fog preview). */
+  const pickRoute = useCallback((g: GapSelection) => {
+    const p = planRef.current;
+    setGapSel(g);
+    if (p) {
+      const sel = selectRoute(p, g);
+      const rec = selectRoute(p, recommendedSelection(p, deliveryExtraRef.current));
+      setChosenByHand(!sameRoute(sel.route, rec.route));
+    } else {
+      setChosenByHand(false);
+    }
+  }, []);
 
   // ---- tweened numbers ----------------------------------------------------
   const targets = useMemo<PlannerDisplay>(() => {
@@ -2295,7 +2341,7 @@ export default function AppPage() {
         <ApiErrorCard onRetry={retryCities} />
       ) : !city || !cityList ? (
         <div className="flex h-48 items-center justify-center px-4">
-          <span className="mono-label text-[12px] text-mist/70">Loading Delhi and Lucknow…</span>
+          <span className="mono-label text-[12px] text-mist/70">Loading cities…</span>
         </div>
       ) : tab === 'planner' ? (
         <PlannerPanel
@@ -2311,7 +2357,9 @@ export default function AppPage() {
           geoMsg={geoMsg}
           onSwap={onSwap}
           gapSel={gapSel}
-          onGapSel={setGapSel}
+          onGapSel={pickRoute}
+          deliveryExtra={deliveryExtra}
+          chosenByHand={chosenByHand}
           fogOn={fogOn}
           onFogOn={setFogOn}
           parkingAvailable={parkingAvailable}
@@ -2351,6 +2399,10 @@ export default function AppPage() {
               plan={plan}
               gapSel={gapSel}
               departureMin={departureMin}
+              pickupName={pickup?.name ?? null}
+              dropName={drop?.name ?? null}
+              deliveryExtra={deliveryExtra}
+              chosenByHand={chosenByHand}
               ride={{ active: rideActive, store: rideStoreRef.current.store, delivered: rideDelivered, kind: rideKind ?? undefined }}
             />
             <Briefing plan={plan} gapSel={gapSel} rideActive={rideActive} />
@@ -2377,16 +2429,18 @@ export default function AppPage() {
           pickup={pickup}
           drop={drop}
           departureMin={departureMin}
-          plan={rulePlan && rulePlan.city === cityId ? rulePlan : null}
-          loading={ruleLoading}
-          error={ruleError}
-          onRetry={() => setRuleRetryTick((n) => n + 1)}
+          plan={plan}
+          loading={loading}
+          error={error}
+          onRetry={retryPlan}
           extraMinutes={deliveryExtra}
           onExtraMinutes={setDeliveryExtra}
           pauseBelowM={deliveryPause}
           onPauseBelowM={setDeliveryPause}
           fogBandLimits={fogBandLimits}
           onFogBandLimits={setFogBandLimits}
+          gapSel={gapSel}
+          chosenByHand={chosenByHand}
         />
       ) : tab === 'customer' ? (
         plan ? (
@@ -2402,6 +2456,9 @@ export default function AppPage() {
               onDeparture={setDepartureMin}
               ride={{ active: rideActive, store: rideStoreRef.current.store, delivered: rideDelivered, kind: rideKind ?? undefined }}
               dropName={drop?.name ?? null}
+              pickupName={pickup?.name ?? null}
+              deliveryExtra={deliveryExtra}
+              chosenByHand={chosenByHand}
             />
             <p className="text-center text-[15px] leading-relaxed text-mist/75">
               The customer sees the arrival time for the selected route, and the difference against the fastest route.
@@ -2437,6 +2494,7 @@ export default function AppPage() {
         rideActive={rideActive}
         rideKind={rideKind}
         delivered={rideDelivered}
+        chosenByHand={chosenByHand}
       />
       {panelBody}
     </>
@@ -2881,7 +2939,7 @@ export default function AppPage() {
                   {liveStage === 'locating' ? 'Finding your location…' : 'Try it live'}
                 </button>
                 <p className="mt-1.5 text-[13px] leading-snug text-mist/75">
-                  Use your own location in Delhi or Lucknow.
+                  Use your own location in {cityNamesText(cityList)}.
                 </p>
                 <p className="mt-2 text-[11px] leading-snug text-mist/60">
                   Try it live asks your browser for your location once, to set your pickup. It stays in this browser.
@@ -2943,6 +3001,18 @@ export default function AppPage() {
               />
             </ErrorBoundary>
           )}
+          {rideActive && rideKind === 'sim' && customerCardOpen && (
+            <div
+              className="pointer-events-none absolute left-3 z-20"
+              style={{ bottom: isMobile ? snapHeight(sheet, vh) + 10 : 12 }}
+            >
+              <CustomerSeesCard
+                store={rideStoreRef.current.store}
+                dropName={drop?.name ?? null}
+                onClose={() => setCustomerCardOpen(false)}
+              />
+            </div>
+          )}
           {!isBlind && (
             <div
               className={`pointer-events-none absolute inset-x-0 z-20 flex flex-col items-end gap-2 p-3 md:items-center md:top-0 ${
@@ -2990,13 +3060,13 @@ export default function AppPage() {
               </div>
             </div>
           )}
-          {!rideActive && (
-            <MapCredit className={`absolute right-3 z-20 ${isMobile ? 'top-3' : 'bottom-3'}`} />
-          )}
+          {!rideActive && !isMobile && <MapCredit className="absolute bottom-3 right-3 z-20" />}
           {isMobile && !rideActive && (
             <div className="absolute left-3 right-3 top-12 z-20 rounded-lg border border-white/10 bg-night/80 px-3 py-1.5 text-[12px] leading-snug text-mist/80 backdrop-blur-sm">
               {city && <span>Stops: {definitionLabel}</span>}
-              <span className="block text-mist/65">Map data © OpenStreetMap contributors</span>
+              <span className="block text-mist/65">
+                Map data © OpenStreetMap contributors{!usingAwsStyle() && ' · tiles by OpenFreeMap'}
+              </span>
             </div>
           )}
         </div>

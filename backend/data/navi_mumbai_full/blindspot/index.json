@@ -1,0 +1,68 @@
+{
+  "city": "navi_mumbai_full",
+  "grid": [
+    2,
+    2
+  ],
+  "bbox": [
+    72.97,
+    18.945,
+    73.15,
+    19.185
+  ],
+  "definition": "B",
+  "tiles": [
+    {
+      "file": "tile_r0_c0.geojson.gz",
+      "bounds": [
+        72.97,
+        18.945,
+        73.06,
+        19.065
+      ],
+      "features": 2307,
+      "raw_bytes": 744766,
+      "gzip_bytes": 105064,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r0_c1.geojson.gz",
+      "bounds": [
+        73.06,
+        18.945,
+        73.15,
+        19.065
+      ],
+      "features": 3558,
+      "raw_bytes": 1245828,
+      "gzip_bytes": 175446,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c0.geojson.gz",
+      "bounds": [
+        72.97,
+        19.065,
+        73.06,
+        19.185
+      ],
+      "features": 3776,
+      "raw_bytes": 1275434,
+      "gzip_bytes": 178403,
+      "split_depth": 0
+    },
+    {
+      "file": "tile_r1_c1.geojson.gz",
+      "bounds": [
+        73.06,
+        19.065,
+        73.15,
+        19.185
+      ],
+      "features": 1845,
+      "raw_bytes": 884338,
+      "gzip_bytes": 133839,
+      "split_depth": 0
+    }
+  ]
+}

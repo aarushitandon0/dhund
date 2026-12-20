@@ -14,14 +14,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CITIES = ["delhi", "lucknow"]
+sys.path.insert(0, str(ROOT / "backend"))
+from dhundh.cities import LOCAL_CITY_DIRS  # noqa: E402
+
+CITIES = list(LOCAL_CITY_DIRS.keys())
 
 
 def main() -> int:
     total = 0
     total_files = 0
     for city in CITIES:
-        src = ROOT / "backend" / "data" / f"{city}_full" / "blindspot"
+        src = ROOT / "backend" / "data" / LOCAL_CITY_DIRS[city] / "blindspot"
         dst = ROOT / "public" / "data" / "blindspot" / city
         if not src.is_dir():
             print(f"missing source: {src}", file=sys.stderr)

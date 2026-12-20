@@ -20,6 +20,7 @@ import type { GapOption, RoutePlan, RiderSnapshot } from '../../data/dhundh';
 import { haversine, lineLength, sliceLine } from '../../lib/geo';
 import { COLORS } from '../../lib/mapLayers';
 import { useIsMobile, useReducedMotion } from '../../lib/motion';
+import { placeLabel } from '../../lib/placeName';
 import { makeProjector, pathOf } from '../../lib/svgMap';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -222,7 +223,7 @@ function RiderPhoneMock({ plan, rider }: { plan: RoutePlan; rider: RiderSnapshot
           <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
             <span className="h-2.5 w-2.5 flex-none rounded-full bg-ember shadow-[0_0_12px_rgba(255,181,71,0.8)]" aria-hidden="true" />
             <span className="text-[0.85rem] leading-tight text-frost">
-              {rider.nextStop ? rider.nextStop.name : 'No mapped stop ahead'}
+              {rider.nextStop ? placeLabel(rider.nextStop.name, rider.nextStop.kind) : 'No mapped stop ahead'}
             </span>
           </div>
 

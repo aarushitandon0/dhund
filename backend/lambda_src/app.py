@@ -3,12 +3,13 @@
 Routes:
   GET  /health
   GET  /cities
-  GET  /conditions?city=delhi|lucknow
+  GET  /conditions?city=<city id from dhundh/cities.py>
   POST /plan
 
 City data lives in S3 (bucket in env var DATA_BUCKET) under <city>/ and is copied
 into /tmp/<city>/ on first use: Delhi at module level (Lambda's init phase has extra
-CPU), Lucknow lazily on its first request. Loaded cities stay in a module dict.
+CPU), the other cities lazily on their first request. Loaded cities stay in a
+module dict. The city list is dhundh/cities.py.
 
 This is the only file in the backend that imports boto3 (it is built into the
 Lambda runtime). dhundh/ stays standard library only.
@@ -40,6 +41,7 @@ for _p in (HERE, BACKEND_DIR):
 import dhundh as _dhundh_pkg  # noqa: E402
 from dhundh import report_store  # noqa: E402
 from dhundh.buildinfo import compute_build_id  # noqa: E402
+from dhundh.cities import CITY_IDS, CONDITION_CITIES, LOCAL_CITY_DIRS  # noqa: E402
 from dhundh.graph import load_graph  # noqa: E402
 from dhundh.metar import parse_metar_raw  # noqa: E402
 from dhundh.plan import (  # noqa: E402
@@ -57,10 +59,9 @@ BUILD_ID = compute_build_id(
     os.path.abspath(__file__), os.path.dirname(os.path.abspath(_dhundh_pkg.__file__))
 )
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
-# Optional: when set (e.g. under `sam local`), city files are read from this folder
-# (delhi_full/ and lucknow_full/ inside it) and S3 is never called.
-LOCAL_CITY_DIRS = {"delhi": "delhi_full", "lucknow": "lucknow_full"}
-CITY_IDS = ("delhi", "lucknow")
+# When DHUNDH_LOCAL_DATA_DIR is set (e.g. under `sam local`), city files are read
+# from this folder (<dir> inside it) and S3 is never called. City ids, data
+# folders and airport stations come from the one shared list in dhundh/cities.py.
 MAX_BODY_BYTES = 4096
 MAX_TRIP_M = 8000
 PAUSE_LIMITS = (50, 200, 500, 1000)
@@ -84,11 +85,7 @@ P_DEFINITION_LABEL = (
 )
 
 # Area conditions (information only): measured airport visibility from NOAA AWC.
-# The station is fixed in code; user input never reaches the outgoing URL.
-CONDITION_CITIES = {
-    "delhi": ("VIDP", "Delhi airport (Palam)"),
-    "lucknow": ("VILK", "Lucknow airport"),
-}
+# The station per city is fixed in dhundh/cities.py; user input never reaches the outgoing URL.
 CONDITIONS_URL = "https://aviationweather.gov/api/data/metar?ids={station}&format=json&hours=2"
 CONDITIONS_TIMEOUT_S = 3.0
 CONDITIONS_CACHE_S = 600.0
@@ -396,7 +393,7 @@ def _query_param(event, name):
 def _handle_conditions(event):
     city = _query_param(event, "city")
     if not isinstance(city, str) or city not in CONDITION_CITIES:
-        return _error(400, "invalid_request", "city must be one of: delhi, lucknow")
+        return _error(400, "invalid_request", f"city must be one of: {', '.join(CITY_IDS)}")
     try:
         payload = _conditions_for(city)
     except Exception:  # noqa: BLE001 - never a 500 for conditions
@@ -495,7 +492,7 @@ def _json_body(event):
 def _handle_reports_get(event):
     city = _query_param(event, "city")
     if not isinstance(city, str) or city not in CITY_IDS:
-        return _error(400, "invalid_request", "city must be one of: delhi, lucknow")
+        return _error(400, "invalid_request", f"city must be one of: {', '.join(CITY_IDS)}")
     if not report_store.configured():
         return _error(503, "reports_unavailable", "reports are not enabled")
     try:

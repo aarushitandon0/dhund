@@ -5,7 +5,7 @@ Resources are created only through `backend/template.yaml`:
 
 - S3 bucket `dhundh-data-<account-id>-ap-southeast-2` (city data; all public access blocked, versioning off)
 - Lambda function `dhundh-api` (python3.12, arm64, 2048 MB, 29 s timeout, env `DATA_BUCKET`, read-only on the bucket)
-- HTTP API `DhundhApi` with CORS (origins `http://localhost:5173`, `http://127.0.0.1:5173`, the Amplify site `https://main.d31dwdzob9jme5.amplifyapp.com` and the `ExtraOrigin` parameter, default `http://localhost:4173`; methods GET, POST, OPTIONS; header `content-type`; max age 600)
+- HTTP API `DhundhApi` with CORS (origins `http://localhost:5173`, `http://127.0.0.1:5173`, both Amplify sites `https://main.d31dwdzob9jme5.amplifyapp.com` and `https://dhundh.d31dwdzob9jme5.amplifyapp.com`, and the `ExtraOrigin` parameter, default `http://localhost:4173`; methods GET, POST, OPTIONS; header `content-type`; max age 600)
 - Log group `/aws/lambda/dhundh-api` with 14-day retention
 
 ## Prerequisites
@@ -46,10 +46,10 @@ aws cloudformation describe-stacks --stack-name dhundh --region ap-southeast-2 \
 
 ## The website origin in CORS
 
-The deployed API allows the Amplify site origin
-`https://main.d31dwdzob9jme5.amplifyapp.com` directly in `backend/template.yaml`, next to
-`http://localhost:5173`, `http://127.0.0.1:5173` and the `ExtraOrigin` parameter (default
-`http://localhost:4173`, the Vite preview port). If the Amplify app or branch ever changes,
+The deployed API allows both Amplify site origins
+(`https://main.d31dwdzob9jme5.amplifyapp.com` and `https://dhundh.d31dwdzob9jme5.amplifyapp.com`)
+directly in `backend/template.yaml`, next to `http://localhost:5173`, `http://127.0.0.1:5173` and the
+`ExtraOrigin` parameter (default `http://localhost:4173`, the Vite preview port). If the Amplify app or branch ever changes,
 update that origin in the template and redeploy:
 
 ```bash

@@ -74,7 +74,7 @@ def test_local_data_dir_reads_files_and_never_calls_s3(monkeypatch):
     cities = lambda_app.handler(_event("GET", "/cities"), None)
     assert cities["statusCode"] == 200
     names = [c["id"] for c in json.loads(cities["body"])["cities"]]
-    assert names == ["delhi", "lucknow"]
+    assert names == ["delhi", "lucknow", "navi_mumbai"]
     assert json.loads(cities["body"])["cities"][1]["definitions"] == ["A", "B", "P"]
 
     plan_res = lambda_app.handler(_event("POST", "/plan", json.dumps(LUCKNOW_TRIP)), None)

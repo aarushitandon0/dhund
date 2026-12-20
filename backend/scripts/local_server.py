@@ -36,7 +36,8 @@ for _p in (BACKEND_DIR, LAMBDA_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-LOCAL_CITY_DIRS = {"delhi": "delhi_full", "lucknow": "lucknow_full"}
+from dhundh.cities import LOCAL_CITY_DIRS  # noqa: E402
+
 ALLOWED_ORIGIN = "http://localhost:5173"
 LOCAL_REGION = "local"
 

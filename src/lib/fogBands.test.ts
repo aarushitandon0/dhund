@@ -104,7 +104,7 @@ test('reason lines read plainly, including hold and preview wording', () => {
   assert.match(liveReasonLine('5 km', bandForVisibility(5000), { limitM: null, adjusted: false, fallbackFastest: false, suggestedLimitM: null }), /No limit suggested\./);
 });
 
-test('both cities use the same band table (Delhi and Lucknow fixtures)', () => {
+test('all cities use the same band table (Delhi and Lucknow fixtures)', () => {
   const now = Date.parse('2026-12-20T06:00:00Z');
   const delhi = checkReading({ station_name: 'Delhi airport (Palam)', visibility_m: 1000, observed_at: '2026-12-20T05:30:00Z' }, now);
   const lucknow = checkReading({ station_name: 'Lucknow airport', visibility_m: 1001, observed_at: '2026-12-20T05:30:00Z' }, now);

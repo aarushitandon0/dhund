@@ -11,6 +11,8 @@ import {
   selectRoute,
 } from '../../data/api';
 import { formatClock, formatGap, formatLimit, formatMinutes } from '../../data/dhundh';
+import { placeLabel } from '../../lib/placeName';
+import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 import ApiErrorCard, { isUnreachable } from './ApiErrorCard';
 import ConditionsBlock from './ConditionsBlock';
 import { DisplayText, type DisplayStore, type PlannerDisplay } from './display';
@@ -54,6 +56,8 @@ interface PlannerPanelProps {
   onSwap: () => void;
   gapSel: GapSelection;
   onGapSel: (g: GapSelection) => void;
+  deliveryExtra: number;
+  chosenByHand: boolean;
   fogOn: boolean;
   onFogOn: (on: boolean) => void;
   parkingAvailable: boolean;
@@ -108,10 +112,12 @@ function timeAgo(iso: string): string {
 
 function LeftOutLine({
   places,
+  kindOf,
   reportsEnabled,
   onReport,
 }: {
   places: AppPlan['placesLeftOut'];
+  kindOf: Map<string, string>;
   reportsEnabled: boolean;
   onReport: (place: ReportTarget, status: 'open' | 'closed' | 'no_entry') => void;
 }) {
@@ -119,9 +125,12 @@ function LeftOutLine({
   if (places.length === 0) return null;
   const line =
     places.length === 1
-      ? `1 place left out: ${places[0].name ?? 'Unnamed place'}, reported ${reportStatusLabel(places[0].status)} ${timeAgo(places[0].time)}.`
+      ? `1 place left out: ${placeLabel(places[0].name, kindOf.get(places[0].id))}, reported ${reportStatusLabel(places[0].status)} ${timeAgo(places[0].time)}.`
       : `${places.length} places left out: ${places
-          .map((p) => `${p.name ?? 'Unnamed place'}, reported ${reportStatusLabel(p.status)} ${timeAgo(p.time)}`)
+          .map(
+            (p) =>
+              `${placeLabel(p.name, kindOf.get(p.id))}, reported ${reportStatusLabel(p.status)} ${timeAgo(p.time)}`,
+          )
           .join('; ')}.`;
   return (
     <div role="status" className="rounded-xl border border-gap/35 bg-gap/10 px-3.5 py-2.5 text-[13px] leading-snug text-frost">
@@ -377,7 +386,7 @@ function PlacesPreview({
                     }`}
                   >
                     <span className="mono-num mr-1 text-ember">{idx + 1}.</span>
-                    {p.name ?? 'Unnamed'}
+                    {placeLabel(p.name, p.kind)}
                     <span className="text-mist/70">
                       {' '}
                       · {kindName(p.kind)} · {Math.round(p.atM)} m
@@ -454,7 +463,8 @@ function PlacesPreview({
       )}
       {closed && previewGapM !== null && (
         <p role="status" className="mono-num mt-2 text-[12px] text-sky">
-          Pretending {closed.name ?? 'this place'} is closed: longest gap {formatGap(previewGapM)}
+          Pretending {closed.name ? placeLabel(closed.name, closed.kind) : 'this place'} is closed: longest gap{' '}
+          {formatGap(previewGapM)}
         </p>
       )}
       <p className="mt-2 text-[12px] leading-relaxed text-mist/70">This checks one closed place at a time, not several.</p>
@@ -490,6 +500,8 @@ export default function PlannerPanel({
   onSwap,
   gapSel,
   onGapSel,
+  deliveryExtra,
+  chosenByHand,
   fogOn,
   onFogOn,
   parkingAvailable,
@@ -521,6 +533,29 @@ export default function PlannerPanel({
 }: PlannerPanelProps) {
   const sel = plan ? selectRoute(plan, gapSel) : null;
   const paths = plan ? buildPaths(plan) : [];
+  const tripView = plan
+    ? computeTripView({
+        plan,
+        gapSel,
+        departureMin,
+        deliveryExtra,
+        rideActive: false,
+        chosenByHand,
+        pickupName: pickup?.name ?? null,
+        dropName: drop?.name ?? null,
+      })
+    : null;
+  const kindOf = new Map<string, string>();
+  if (plan) {
+    for (const list of [
+      plan.fastest.places,
+      ...plan.options.map((o) => o.places),
+      ...plan.helpRoutes.map((r) => r.places),
+      ...plan.backupRoutes.map((r) => r.places),
+    ]) {
+      for (const pl of list ?? []) if (!kindOf.has(pl.id)) kindOf.set(pl.id, pl.kind);
+    }
+  }
   const [fogReason, setFogReason] = useState<string | null>(null);
   const [fogHold, setFogHold] = useState(false);
   const [previewBand, setPreviewBand] = useState<FogBandId | 'off'>('off');
@@ -691,7 +726,7 @@ export default function PlannerPanel({
       )}
       {!plan && !loading && !error && (
         <p className="text-[15px] leading-snug text-mist/75">
-          {!pickup || !drop ? 'Pick a pickup and a drop to plan a trip.' : 'Loading Delhi and Lucknow…'}
+          {!pickup || !drop ? 'Pick a pickup and a drop to plan a trip.' : 'Loading cities…'}
         </p>
       )}
 
@@ -794,7 +829,7 @@ export default function PlannerPanel({
             )}
             {fogHold && (
               <p className="mt-1.5 rounded-lg border border-ember/40 bg-ember/10 px-2.5 py-1.5 text-[12px] leading-snug text-frost">
-                Very dense fog: Dhundh suggests holding new orders.
+                Very dense fog suggests holding new orders. The hold rule itself is set in For apps.
               </p>
             )}
             <p className="mt-2 text-[11px] leading-relaxed text-mist/65">
@@ -807,7 +842,12 @@ export default function PlannerPanel({
           <GapSlider plan={plan} gapSel={gapSel} onGapSel={onGapSel} helpLabel={helpLabel} />
 
           {/* key numbers: two-column card, ~40 px numerals */}
-          <section aria-label="Result" className="holo relative rounded-xl p-4">
+          <section
+            aria-label="Result"
+            data-view="planner"
+            {...(tripView ? tripDataAttrs(tripView) : {})}
+            className="holo relative rounded-xl p-4"
+          >
             <div className="result-grid grid grid-cols-2 gap-x-4">
               <div>
                 <div className="mono-label text-[12px] text-mist/75">Longest gap · fastest</div>
@@ -877,7 +917,7 @@ export default function PlannerPanel({
             </div>
           </section>
 
-          <LeftOutLine places={plan.placesLeftOut} reportsEnabled={reportsEnabled} onReport={onReport} />
+          <LeftOutLine places={plan.placesLeftOut} kindOf={kindOf} reportsEnabled={reportsEnabled} onReport={onReport} />
 
           {/* B4: pretend one place is closed (preview only, from place_spans) */}
           {selectedPath &&

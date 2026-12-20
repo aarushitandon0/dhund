@@ -15,7 +15,9 @@ It's "**if I have to stop, where?**"
 
 Dhundh (Hindi for *fog*) plans a delivery route **before** the ride, so the rider leaves knowing where they can pull in. It finds the quickest route that never goes further than a set distance without passing a mapped hospital, fuel station or pharmacy.
 
-It has its own routing engine, covers **all of Delhi and Lucknow**, and is built on AWS Lambda.
+It has its own routing engine, covers **all of Delhi and Lucknow, and Navi Mumbai including Panvel**, and is built on AWS Lambda.
+
+**About Navi Mumbai.** Navi Mumbai was added on 20 December 2026 for two reasons: to test live location at a real place instead of a simulated one, and to show that a new city can be added through the same pipeline as Delhi and Lucknow. The fog problem is mainly in the north; Navi Mumbai is here as a live-location and coverage test, not because it has Delhi's or Lucknow's winter fog. The demo trip stays in Lucknow.
 
 **Live now:** the website is at [dhundh.d31dwdzob9jme5.amplifyapp.com](https://dhundh.d31dwdzob9jme5.amplifyapp.com) and [main.d31dwdzob9jme5.amplifyapp.com](https://main.d31dwdzob9jme5.amplifyapp.com), and the API is at `https://dafyy72tr9.execute-api.ap-southeast-2.amazonaws.com` (region `ap-southeast-2`).
 
@@ -139,7 +141,7 @@ One rider reports a place closed, and the next plan leaves it out for three hour
 
 ### Search any place in the city
 
-Pickup and drop are one search box over **37,726 named places from OpenStreetMap** in Delhi and Lucknow (34,947 in Delhi, 2,779 in Lucknow). It loads only when a search box is first used, works in English or Hindi, tolerates small spelling mistakes, shows the place type and locality so two same-name places can be told apart, and keeps the presets as suggestions when the box is empty. The index is built by `backend/scripts/build_place_index.py` and served as compressed static files under `public/data/places/`. Place data © OpenStreetMap contributors, ODbL. If a place is not found, Dhundh says so and offers **Set on map**; a place more than 300 m from a mapped road is refused in plain words.
+Pickup and drop are one search box over **41,620 named places from OpenStreetMap** in Delhi, Lucknow and Navi Mumbai (34,947 in Delhi, 2,779 in Lucknow, 3,894 in Navi Mumbai). It loads only when a search box is first used, works in English or Hindi, tolerates small spelling mistakes, shows the place type and locality so two same-name places can be told apart, and keeps the presets as suggestions when the box is empty. The index is built by `backend/scripts/build_place_index.py` and served as compressed static files under `public/data/places/`. Place data © OpenStreetMap contributors, ODbL. If a place is not found, Dhundh says so and offers **Set on map**; a place more than 300 m from a mapped road is refused in plain words.
 
 ### Match today's fog, or preview a level
 
@@ -193,13 +195,15 @@ Every road, coloured by its distance to the nearest mapped place to stop. Blue i
 
 ![Blind-spot map of Lucknow](docs/screens/1920-lucknow-blind.png)
 
-| Share of road length near a mapped place to stop | Delhi | Lucknow |
-|---|---|---|
-| Within 300 m | 12.4% | 9.6% |
-| Within 800 m | 42.2% | 33.6% |
-| Within 1.5 km | 65.1% | 58.6% |
+| Share of road length near a mapped place to stop | Delhi | Lucknow | Navi Mumbai |
+|---|---|---|---|
+| Within 300 m | 12.4% | 9.6% | 15.1% |
+| Within 800 m | 42.2% | 33.6% | 39.4% |
+| Within 1.5 km | 65.1% | 58.6% | 60.7% |
 
-In both cities, most road length is more than 800 m from a mapped place to stop. That's why choosing the route matters.
+In all three cities, most road length is more than 800 m from a mapped place to stop. That's why choosing the route matters.
+
+**Navi Mumbai coverage, shown as it is.** The same counting rule (definition B) gives 284 mapped places to stop over 2,597.5 km of road: **1.09 places per 10 km of road**, against 0.64 in Delhi and 0.44 in Lucknow. So mapped stop coverage is not thin there; it is the densest of the three. The same no-motorway rule as Delhi and Lucknow applies, and in OpenStreetMap the Sion-Panvel Highway is tagged as a motorway, so trips that would use it take longer detours on mapped local roads. Visibility for Navi Mumbai comes from **Mumbai airport (CSMIA)**, about 20 km from the middle of the area, checked by fetching a live METAR (station VABB). The 100-simulated-trip and 14-day figures are only computed for Delhi and Lucknow and are hidden for Navi Mumbai.
 
 ## How it works
 
@@ -216,7 +220,7 @@ flowchart LR
   D --> G
 ```
 
-1. **The map.** OpenStreetMap roads for two whole cities, cut into pieces of at most 50 m.
+1. **The map.** OpenStreetMap roads for three whole cities (Delhi, Lucknow and Navi Mumbai), cut into pieces of at most 50 m.
 2. **The search.** A label-setting Dijkstra where each state is *(road point, metres since the last place)*. A state is dropped when another at the same point is at least as good on both time and distance. The first path to arrive is the quickest one that keeps the limit.
 3. **If one place is closed.** A second search tracks two distances: since the last place, and since the last place *other than that one*. The route has to hold whichever single place is shut.
 4. **More help on the way.** A third search prefers roads near places to stop. The minutes shown are always real travel time.
@@ -225,11 +229,12 @@ flowchart LR
 
 **The scale**
 
-| | Delhi | Lucknow |
+| | Delhi | Lucknow | Navi Mumbai |
 |---|---|---|
-| Road points | 918,661 | 248,023 |
-| Road connections | 1,364,835 | 350,709 |
-| Hospitals, fuel stations and pharmacies counted | 1,787 | 326 |
+| Road points | 918,661 | 248,023 | 82,706 |
+| Road connections | 1,364,835 | 350,709 | 106,205 |
+| Hospitals, fuel stations and pharmacies counted | 1,787 | 326 | 284 |
+| Mapped places to stop per 10 km of road | 0.64 | 0.44 | 1.09 |
 
 Once a city is loaded, planning took a median of about 2 seconds on a laptop, and under 5 at worst. The router uses **only the Python standard library**.
 
@@ -250,7 +255,7 @@ Cloud-equivalent times use the median live/local ratio measured on the same trip
 
 | Check | Result |
 |---|---|
-| Backend test suite | **133 tests pass** |
+| Backend test suite | **158 tests pass** |
 | Closed-place search against an independent search | 4,000 random graphs, **0 disagreements** |
 | Closed-place search against brute force | 600 random graphs at 4 limits each, **0 mismatches** |
 | Closing every place on two backup routes, one at a time | 23 closures, **the limit never broke** |
@@ -462,7 +467,7 @@ backend/template.yaml  AWS SAM template for the cloud
 template.yaml          AWS SAM template for your laptop
 src/                   React, TypeScript and MapLibre website
 scripts/               one-command demo start
-public/data/places/    compressed OpenStreetMap place search index (Delhi, Lucknow)
+public/data/places/    compressed OpenStreetMap place search index (Delhi, Lucknow, Navi Mumbai)
 docs/                  guides and screenshots
 ```
 

@@ -47,7 +47,7 @@ it with the hash of the current source tree (`backend/scripts/print_build_id.py`
 reusing an API already listening on the port; if they differ, the script stops and asks you to
 close that process. Older deployments do not have `build_id`.
 `cities_loaded` lists the cities whose graph is loaded in this Lambda execution environment
-(Delhi is loaded at module level; Lucknow loads lazily on its first request).
+(Delhi is loaded at module level; every other city in `backend/dhundh/cities.py` loads lazily on its first request).
 `features` lists optional routes the deployment supports; `"conditions"` means `GET /conditions`
 exists, and `"reports"` means reports storage is configured and working (`GET /reports`,
 `POST /reports`, and reports left out of `/plan`). Clients must call `/conditions` or `/reports`
@@ -104,7 +104,7 @@ Request body (at most 4 KB):
 }
 ```
 
-- `city`: `"delhi"` or `"lucknow"`.
+- `city`: one of the city ids in the shared list `backend/dhundh/cities.py` (`delhi`, `lucknow`, `navi_mumbai`).
 - `pickup` / `drop`: `{"lat": .., "lon": ..}` (a `[lat, lon]` pair is also accepted).
 - `definition`: optional, `"A"`, `"B"` or `"P"`, default `"B"`. `"P"` counts B's stops plus mapped
   parking areas and is available only when the city's `definitions` lists `"P"`; otherwise the
@@ -303,7 +303,7 @@ Fields:
 - `cold_start`: `true` on the first request for that city handled by this Lambda execution
   environment (includes loading the city data into `/tmp/<city>/`).
 
-## `GET /conditions?city=delhi|lucknow`
+## `GET /conditions?city=<city id>`
 
 Information only: measured visibility at the city's airport from the NOAA Aviation Weather Center
 METAR feed (`/api/data/metar`, no key). The station is fixed in code (`VIDP` for Delhi, `VILK` for
@@ -323,7 +323,7 @@ On any upstream failure the route returns HTTP 200 with every field `null` (neve
 ```
 
 - `station`: ICAO code of the airport station.
-- `station_name`: plain name for display (`Delhi airport (Palam)` or `Lucknow airport`).
+- `station_name`: plain name for display (`Delhi airport (Palam)`, `Lucknow airport`, or `Mumbai airport (CSMIA), about 20 km away`).
 - `observed_at`: observation time, ISO 8601 UTC.
 - `visibility_m`: visibility in metres read from the raw METAR text (the decoded JSON `visib`
   value can be in statute miles and is not used). `9999` and `CAVOK` give `10000` with
@@ -336,10 +336,10 @@ On any upstream failure the route returns HTTP 200 with every field `null` (neve
 - This cannot compare roads or paths: METAR is one point, and air quality (modelled by CAMS via
   Open-Meteo in the browser) is pollution, not fog.
 
-## `GET /reports?city=delhi|lucknow`
+## `GET /reports?city=<city id>`
 
 Returns the latest current report for each place in the city (reports count for 3 hours; the
-check is in code as well as DynamoDB time-to-live). `city` must be `delhi` or `lucknow`, else
+check is in code as well as DynamoDB time-to-live). `city` must be one of the shared city ids, else
 `400 invalid_request`. When reports storage is not configured or cannot be read, returns
 `503 reports_unavailable`.
 
@@ -363,7 +363,7 @@ Request body (at most 4 KB, exactly these three fields; any other field is an er
 { "city": "lucknow", "place_id": "node/123", "status": "closed" }
 ```
 
-- `city`: `delhi` or `lucknow`; any other city returns `404 unknown_city`.
+- `city`: one of the shared city ids; any other city returns `404 unknown_city`.
 - `place_id`: must be a mapped place in that city, else `400 invalid_request`.
 - `status`: `open`, `closed` or `no_entry`, else `400 invalid_request`.
 - A repeat of the same status for the same place within 30 seconds returns
@@ -379,7 +379,7 @@ Every error is JSON: `{"error": "<code>", "message": "<plain words>"}`.
 | HTTP | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_request` | Body is missing, not JSON, over 4 KB, missing/invalid `city`, `pickup`, `drop` or `definition`, `max_extra_minutes` not a number from 0 to 15, `pause_below_m` not one of 50, 200, 500 or 1000, bad report fields or a place not mapped in that city, or coordinates out of range. |
-| 404 | `unknown_city` | `city` is not `delhi` or `lucknow`. |
+| 404 | `unknown_city` | `city` is not one of the shared city ids. |
 | 409 | `repeat_report` | The same report for the same place was sent less than 30 seconds ago. |
 | 503 | `reports_unavailable` | Reports storage is not configured or cannot be reached. |
 | 404 | `not_found` | No route on that path. |

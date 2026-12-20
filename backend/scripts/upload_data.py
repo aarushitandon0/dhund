@@ -14,13 +14,14 @@ import subprocess
 import sys
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+from dhundh.cities import LOCAL_CITY_DIRS  # noqa: E402
+
 DATA_DIR = os.path.join(BACKEND_DIR, "data")
 REGION = "ap-southeast-2"
 
-CITIES = {
-    "delhi": "delhi_full",
-    "lucknow": "lucknow_full",
-}
+CITIES = LOCAL_CITY_DIRS
 FILES = (
     "graph.json.gz",
     "reset_A.json",

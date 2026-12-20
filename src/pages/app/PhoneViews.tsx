@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AppPlan, GapSelection } from '../../data/api';
 import { selectRoute } from '../../data/api';
 import { formatClock, formatGap, formatMinutes } from '../../data/dhundh';
-import { lineLength } from '../../lib/geo';
+import { placeLabel } from '../../lib/placeName';
 import type { RideSnapshot, RideStore } from '../../lib/rideStore';
+import { computeTripView, tripDataAttrs } from '../../lib/tripView';
 
 export interface RideLink {
   active: boolean;
@@ -17,15 +18,17 @@ export function PhoneFrame({
   className = '',
   label,
   widthClass = 'max-w-[272px]',
+  dataAttrs,
 }: {
   children: ReactNode;
   className?: string;
   label?: string;
   /** Max width class — the story's "Two screens" uses larger phones. */
   widthClass?: string;
+  dataAttrs?: Record<string, string>;
 }) {
   return (
-    <div className={`phone mx-auto w-full ${widthClass} ${className}`} role="img" aria-label={label}>
+    <div className={`phone mx-auto w-full ${widthClass} ${className}`} role="img" aria-label={label} {...dataAttrs}>
       <div className="phone-screen aspect-[9/18.5]">
         <div className="phone-notch" aria-hidden="true" />
         {children}
@@ -58,23 +61,49 @@ function clock12(minutesAfterMidnight: number): string {
 }
 
 /**
- * Rider view: a looping simulated position along the selected route. The
- * numbers are written straight to the DOM each tick (no React re-render per
- * frame) and come from stops_along, the gap segment and progress.
+ * Rider view. Before a ride starts it shows "Ready to leave" with the route
+ * summary and does not move. During a ride it reads the same ride store as
+ * the map and the HUD, so the position and numbers are the map's numbers.
  */
 export function RiderPhone({
   plan,
   gapSel,
   departureMin,
   ride,
+  pickupName,
+  dropName,
+  deliveryExtra,
+  chosenByHand,
 }: {
   plan: AppPlan;
   gapSel: GapSelection;
   departureMin: number;
   ride?: RideLink;
+  pickupName?: string | null;
+  dropName?: string | null;
+  /** The real company rule from For apps; required so no view falls back to 0. */
+  deliveryExtra: number;
+  /** The real hand-picked route flag; required so no view falls back to false. */
+  chosenByHand: boolean;
 }) {
   const sel = useMemo(() => selectRoute(plan, gapSel), [plan, gapSel]);
   const route = sel.route;
+  const active = Boolean(ride?.active);
+  const isLive = active && ride?.kind === 'live';
+  const view = useMemo(
+    () =>
+      computeTripView({
+        plan,
+        gapSel,
+        departureMin,
+        deliveryExtra,
+        rideActive: active,
+        chosenByHand,
+        pickupName: pickupName ?? null,
+        dropName: dropName ?? null,
+      }),
+    [plan, gapSel, departureMin, active, pickupName, dropName, deliveryExtra, chosenByHand],
+  );
 
   const distRef = useRef<HTMLSpanElement | null>(null);
   const stopRef = useRef<HTMLSpanElement | null>(null);
@@ -85,122 +114,160 @@ export function RiderPhone({
   const pctRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
-    if (ride?.active) {
-      const apply = (s: RideSnapshot) => {
-        const dist = s.nextStopDistM ?? 0;
-        if (distRef.current) distRef.current.textContent = String(dist);
-        if (stopRef.current) stopRef.current.textContent = s.arrived ? 'Arrived' : (s.nextStopName ?? 'No mapped stop ahead');
-        const pct = s.progress * 100;
-        if (barRef.current) barRef.current.style.width = `${pct}%`;
-        if (knobRef.current) knobRef.current.style.left = `calc(${pct}% - 6px)`;
-        if (remainingRef.current) remainingRef.current.textContent = `${formatMinutes(s.remainingMin)} left`;
-        if (pctRef.current) pctRef.current.textContent = String(Math.round(pct));
-        if (gapRef.current) {
-          if (s.arrived) gapRef.current.textContent = `Arrived · longest gap ${formatGap(s.longestGapM)}`;
-          else if (s.nextStopName !== null) gapRef.current.textContent = `Gap ahead: ${formatGap(s.gapAheadM)}`;
-          else gapRef.current.textContent = `No mapped stop ahead · ${formatGap(s.remainingM)} left`;
-        }
-      };
-      apply(ride.store.current);
-      return ride.store.subscribe(apply);
-    }
-    const total = lineLength(route.geometry);
-    if (total <= 0) return;
-    const stops = [...route.stopsAlong].sort((a, b) => a.atM - b.atM);
-    const loopMs = 90_000;
-    let raf = 0;
-    let last = -1e9;
-    const t0 = performance.now();
-    const tick = (now: number) => {
-      if (now - last >= 80) {
-        last = now;
-        const progress = ((now - t0) % loopMs) / loopMs;
-        const pos = progress * total;
-        const next = stops.find((s) => s.atM > pos + 5) ?? null;
-        const dist = next ? Math.max(0, Math.round((next.atM - pos) / 10) * 10) : 0;
-        if (distRef.current) distRef.current.textContent = String(dist);
-        if (stopRef.current) stopRef.current.textContent = next ? next.name : 'No mapped stop ahead';
-        const pct = progress * 100;
-        if (barRef.current) barRef.current.style.width = `${pct}%`;
-        if (knobRef.current) knobRef.current.style.left = `calc(${pct}% - 6px)`;
-        if (remainingRef.current) {
-          remainingRef.current.textContent = `${formatMinutes(route.minutes * (1 - progress))} left`;
-        }
-        if (pctRef.current) pctRef.current.textContent = String(Math.round(pct));
-        if (gapRef.current) {
-          const gapLen = Math.max(0, route.gapEndM - route.gapStartM);
-          if (pos >= route.gapEndM) {
-            gapRef.current.textContent = 'Longest gap passed';
-          } else if (pos >= route.gapStartM) {
-            gapRef.current.textContent = `${Math.round(route.gapEndM - pos)} m left in the longest gap`;
-          } else {
-            gapRef.current.textContent = `Longest gap ahead: ${Math.round(gapLen)} m`;
-          }
-        }
+    if (!ride?.active) return;
+    const apply = (s: RideSnapshot) => {
+      const dist = s.nextStopDistM ?? 0;
+      if (distRef.current) distRef.current.textContent = String(dist);
+      if (stopRef.current) {
+        stopRef.current.textContent = s.arrived
+          ? 'Arrived'
+          : s.nextStopName !== null
+            ? placeLabel(s.nextStopName, s.nextStopKind)
+            : 'No mapped stop ahead';
       }
-      raf = requestAnimationFrame(tick);
+      const pct = s.progress * 100;
+      if (barRef.current) barRef.current.style.width = `${pct}%`;
+      if (knobRef.current) knobRef.current.style.left = `calc(${pct}% - 6px)`;
+      if (remainingRef.current) remainingRef.current.textContent = `${formatMinutes(s.remainingMin)} left`;
+      if (pctRef.current) pctRef.current.textContent = String(Math.round(pct));
+      if (gapRef.current) {
+        if (s.arrived) gapRef.current.textContent = `Arrived · longest gap ${formatGap(s.longestGapM)}`;
+        else if (s.nextStopName !== null) gapRef.current.textContent = `Gap ahead: ${formatGap(s.gapAheadM)}`;
+        else gapRef.current.textContent = `No mapped stop ahead · ${formatGap(s.remainingM)} left`;
+      }
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [route, ride?.active, ride?.store]);
+    apply(ride.store.current);
+    return ride.store.subscribe(apply);
+  }, [ride?.active, ride?.store]);
 
+  const firstStop = useMemo(() => {
+    const stops = [...route.stopsAlong].sort((a, b) => a.atM - b.atM);
+    return stops[0] ?? null;
+  }, [route]);
+  const snap = ride?.store.current ?? null;
   const arrival = departureMin + route.minutes;
-  const isLive = Boolean(ride?.active && ride?.kind === 'live');
 
   return (
-    <PhoneFrame label={isLive ? 'Rider view phone mock-up: live ride' : 'Rider view phone mock-up: simulated ride'}>
+    <PhoneFrame
+      label={
+        isLive
+          ? 'Rider view phone mock-up: live ride'
+          : active
+            ? 'Rider view phone mock-up: simulated ride'
+            : 'Rider view phone mock-up: ready to leave'
+      }
+      dataAttrs={{ 'data-view': 'rider', 'data-ride-state': active ? 'active' : 'ready', ...tripDataAttrs(view) }}
+    >
       <div className="flex h-full flex-col bg-night text-frost">
         <StatusBar time={clock12(departureMin)} />
         <div className="flex flex-1 flex-col px-5 pb-6 pt-8">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Rider view</span>
             <span
               className={`mono-label whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] ${
-                isLive ? 'border-sky/50 bg-sky/10 text-sky' : 'border-white/15 text-mist/75'
+                isLive
+                  ? 'border-sky/50 bg-sky/10 text-sky'
+                  : active
+                    ? 'border-white/15 text-mist/75'
+                    : 'border-ice/40 bg-ice/10 text-ice'
               }`}
             >
-              {isLive ? 'Live ride' : 'Simulated ride'}
+              {isLive ? 'Live ride' : active ? 'Simulated ride' : 'Ready to leave'}
             </span>
           </div>
 
-          <div className="mt-auto">
-            <div className="mono-label text-[12px] text-mist/75">Next mapped stop</div>
-            <div className="mono-num mt-2 text-[4.2rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
-              <span ref={distRef}>0</span>
-              <span className="ml-1 text-[1.5rem] font-normal text-mist/70">m</span>
+          {!active ? (
+            <div className="mt-auto">
+              <div className="mono-label text-[12px] text-mist/75">Route summary</div>
+              <div className="mono-num mt-2 text-[3.2rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
+                {formatMinutes(route.minutes)}
+              </div>
+              <p className="mono-num mt-3 text-[13px] text-mist/80">
+                {route.distanceKm.toFixed(1)} km · longest gap {formatGap(route.longestGapM)}
+              </p>
+              <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-3">
+                <span
+                  className="h-2.5 w-2.5 flex-none rounded-full bg-ember shadow-[0_0_12px_rgba(255,181,71,0.8)]"
+                  aria-hidden="true"
+                />
+                <span className="text-[15px] leading-tight text-frost">
+                  {firstStop
+                    ? `Next: ${placeLabel(firstStop.name, firstStop.kind)} · ${Math.round(firstStop.atM / 10) * 10} m`
+                    : 'No mapped stop on this route'}
+                </span>
+              </div>
+              {view.held ? (
+                <p role="status" className="mt-4 rounded-xl border border-ember/40 bg-ember/10 px-3 py-2 text-[13px] leading-snug text-frost">
+                  {view.heldText}
+                </p>
+              ) : (
+                <div className="mt-6">
+                  <div className="flex items-baseline justify-between">
+                    <span className="mono-label text-[11px] text-mist/70">Arriving {formatClock(arrival)}</span>
+                    <span className="mono-num text-[13px] text-sky">{formatMinutes(route.minutes)}</span>
+                  </div>
+                </div>
+              )}
+              <p className="mt-4 text-[12px] leading-relaxed text-mist/70">
+                Ready to leave. {route.distanceKm.toFixed(1)} km, {formatMinutes(route.minutes)}, longest gap{' '}
+                {formatGap(route.longestGapM)}. Stops: {plan.definitionLabel}.
+              </p>
             </div>
-            <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-3">
-              <span className="h-2.5 w-2.5 flex-none rounded-full bg-ember shadow-[0_0_12px_rgba(255,181,71,0.8)]" aria-hidden="true" />
-              <span ref={stopRef} className="text-[15px] leading-tight text-frost">
-                …
-              </span>
-            </div>
-            <p className="mono-num mt-3 text-[12px] text-mist/70">
-              <span ref={gapRef}>…</span>
-            </p>
-          </div>
+          ) : (
+            <>
+              <div className="mt-auto">
+                <div className="mono-label text-[12px] text-mist/75">Next mapped stop</div>
+                <div className="mono-num mt-2 text-[4.2rem] font-medium leading-[0.9] tracking-[-0.04em] text-frost">
+                  <span ref={distRef}>{snap?.nextStopDistM ?? 0}</span>
+                  <span className="ml-1 text-[1.5rem] font-normal text-mist/70">m</span>
+                </div>
+                <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-3">
+                  <span
+                    className="h-2.5 w-2.5 flex-none rounded-full bg-ember shadow-[0_0_12px_rgba(255,181,71,0.8)]"
+                    aria-hidden="true"
+                  />
+                  <span ref={stopRef} className="text-[15px] leading-tight text-frost">
+                    {snap?.arrived
+                      ? 'Arrived'
+                      : snap?.nextStopName !== null && snap?.nextStopName !== undefined
+                        ? placeLabel(snap.nextStopName, snap.nextStopKind)
+                        : 'No mapped stop ahead'}
+                  </span>
+                </div>
+                <p className="mono-num mt-3 text-[12px] text-mist/70">
+                  <span ref={gapRef}>…</span>
+                </p>
+              </div>
 
-          <div className="mt-6">
-            <div className="relative h-[4px] w-full rounded-full bg-white/12" aria-hidden="true">
-              <div ref={barRef} className="absolute inset-y-0 left-0 rounded-full bg-sky" style={{ width: '0%' }} />
-              <div
-                ref={knobRef}
-                className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-night bg-ice"
-                style={{ left: 'calc(0% - 6px)' }}
-              />
-            </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="mono-label text-[11px] text-mist/70">Arriving {formatClock(arrival)}</span>
-              <span ref={remainingRef} className="mono-num text-[13px] text-sky">
-                {formatMinutes(route.minutes)} left
-              </span>
-            </div>
-          </div>
+              <div className="mt-6">
+                <div className="relative h-[4px] w-full rounded-full bg-white/12" aria-hidden="true">
+                  <div
+                    ref={barRef}
+                    className="absolute inset-y-0 left-0 rounded-full bg-sky"
+                    style={{ width: `${(snap?.progress ?? 0) * 100}%` }}
+                  />
+                  <div
+                    ref={knobRef}
+                    className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-night bg-ice"
+                    style={{ left: `calc(${(snap?.progress ?? 0) * 100}% - 6px)` }}
+                  />
+                </div>
+                <div className="mt-3 flex items-baseline justify-between">
+                  <span className="mono-label text-[11px] text-mist/70">
+                    Arriving {snap?.arrivalClock || formatClock(arrival)}
+                  </span>
+                  <span ref={remainingRef} className="mono-num text-[13px] text-sky">
+                    {formatMinutes(snap?.remainingMin ?? route.minutes)} left
+                  </span>
+                </div>
+              </div>
 
-          <p className="mt-4 text-[12px] leading-relaxed text-mist/70">
-            {isLive ? 'Live ride' : 'Simulated ride'}, <span ref={pctRef}>0</span>% along the selected route (
-            {formatGap(route.longestGapM)} longest gap). Stops: {plan.definitionLabel}.
-          </p>
+              <p className="mt-4 text-[12px] leading-relaxed text-mist/70">
+                {isLive ? 'Live ride' : 'Simulated ride'}, <span ref={pctRef}>{Math.round((snap?.progress ?? 0) * 100)}</span>
+                % along the selected route ({formatGap(route.longestGapM)} longest gap). Stops: {plan.definitionLabel}.
+              </p>
+            </>
+          )}
         </div>
       </div>
     </PhoneFrame>
@@ -214,6 +281,9 @@ export function CustomerPhone({
   onDeparture,
   ride,
   dropName,
+  pickupName,
+  deliveryExtra,
+  chosenByHand,
 }: {
   plan: AppPlan;
   gapSel: GapSelection;
@@ -221,9 +291,15 @@ export function CustomerPhone({
   onDeparture: (min: number) => void;
   ride?: RideLink;
   dropName?: string | null;
+  pickupName?: string | null;
+  /** The real company rule from For apps; required so no view falls back to 0. */
+  deliveryExtra: number;
+  /** The real hand-picked route flag; required so no view falls back to false. */
+  chosenByHand: boolean;
 }) {
   const delivered = Boolean(ride?.delivered && !ride?.active);
   const liveKind = ride?.kind === 'live';
+  const active = Boolean(ride?.active);
   const sel = useMemo(() => selectRoute(plan, gapSel), [plan, gapSel]);
   const route = sel.route;
   const arrival = departureMin + route.minutes;
@@ -232,6 +308,21 @@ export function CustomerPhone({
   const diffLabel = diffMin > 0 ? `+${formatMinutes(diffMin)}` : 'Same as fastest';
   const hh = String(Math.floor(departureMin / 60) % 24).padStart(2, '0');
   const mm = String(departureMin % 60).padStart(2, '0');
+  const view = useMemo(
+    () =>
+      computeTripView({
+        plan,
+        gapSel,
+        departureMin,
+        deliveryExtra,
+        rideActive: active,
+        chosenByHand,
+        pickupName: pickupName ?? null,
+        dropName: dropName ?? null,
+      }),
+    [plan, gapSel, departureMin, active, dropName, pickupName, deliveryExtra, chosenByHand],
+  );
+  const held = view.held;
 
   const awayRef = useRef<HTMLSpanElement | null>(null);
   const arrivalLiveRef = useRef<HTMLSpanElement | null>(null);
@@ -248,21 +339,32 @@ export function CustomerPhone({
     return ride.store.subscribe(apply);
   }, [ride?.active, ride?.store]);
 
+  const snap = ride?.store.current ?? null;
+
   return (
-    <PhoneFrame label="Customer view phone mock-up">
+    <PhoneFrame
+      label="Customer view phone mock-up"
+      dataAttrs={{ 'data-view': 'customer', ...tripDataAttrs(view) }}
+    >
       <div className="flex h-full flex-col bg-night text-frost">
         <StatusBar time={clock12(departureMin)} />
         <div className="flex flex-1 flex-col px-5 pb-6 pt-8">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="mono-label whitespace-nowrap text-[11px] text-mist/70">Customer view</span>
-            <span className="mono-label whitespace-nowrap rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-mist/75">
+            <span
+              className={`mono-label whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] ${
+                held ? 'border-ember/50 bg-ember/10 text-ember' : 'border-white/15 text-mist/75'
+              }`}
+            >
               {delivered
                 ? 'Delivered'
-                : ride?.active
+                : active
                   ? liveKind
                     ? 'Live ride running'
                     : 'Simulated ride running'
-                  : 'Live plan'}
+                  : held
+                    ? 'Orders paused'
+                    : 'Live plan'}
             </span>
           </div>
 
@@ -293,14 +395,16 @@ export function CustomerPhone({
                 Arrived at {dropName ?? 'the drop'}. This ride has ended.
               </p>
             </div>
-          ) : ride?.active ? (
+          ) : active ? (
             <div className="mt-auto">
               <div className="mono-label text-[12px] text-mist/75">Rider on the way</div>
               <div className="mono-num mt-2 text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-frost">
-                <span ref={awayRef}>Rider is 0 min away</span>
+                <span ref={awayRef}>
+                  {snap?.arrived ? 'Rider has arrived' : `Rider is ${Math.max(0, Math.round(snap?.remainingMin ?? route.minutes))} min away`}
+                </span>
               </div>
               <div className="mono-num mt-2 text-[1.35rem] leading-tight text-sky">
-                <span ref={arrivalLiveRef}>Arriving {formatClock(arrival)}</span>
+                <span ref={arrivalLiveRef}>Arriving {snap?.arrivalClock || formatClock(arrival)}</span>
               </div>
               <p className="mt-3 text-[15px] leading-snug text-frost">
                 {diffMin > 0 ? (
@@ -310,6 +414,16 @@ export function CustomerPhone({
                 ) : (
                   <>Fastest route — the quickest way on the map.</>
                 )}
+              </p>
+            </div>
+          ) : held ? (
+            <div className="mt-auto">
+              <div className="mono-label text-[12px] text-mist/75">Status</div>
+              <div className="mono-num mt-2 text-[2.1rem] font-medium leading-tight tracking-[-0.02em] text-ember">
+                Orders paused
+              </div>
+              <p role="status" className="mt-3 text-[15px] leading-snug text-frost">
+                {view.heldText}
               </p>
             </div>
           ) : (
@@ -346,7 +460,9 @@ export function CustomerPhone({
           </div>
 
           <p className="mt-4 text-[12px] leading-relaxed text-mist/70">
-            Arrival = departure + route time. Stops: {plan.definitionLabel}.
+            {held
+              ? 'New orders are paused until visibility improves. No arrival time is shown while held.'
+              : `Arrival = departure + route time. Stops: ${plan.definitionLabel}.`}
           </p>
         </div>
       </div>

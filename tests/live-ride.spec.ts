@@ -219,16 +219,21 @@ test('Lucknow demo ride shows directions, a steps list, and still arrives 6:14 A
   await expect(pause).toBeVisible({ timeout: 15_000 });
   await pause.click(); // freeze demo time so the arrival clock can be read
 
-  const dir = page.getByTestId('directions');
+  // The demo ride must show the directions card inside the ride HUD, following
+  // the simulated position, with a Steps button next to it.
+  const hud = page.getByTestId('ride-hud');
+  const dir = hud.getByTestId('directions');
   await expect(dir).toBeVisible();
-  const main = page.getByTestId('direction-main');
+  const main = hud.getByTestId('direction-main');
   await expect(main).toContainText(/Turn left|Turn right|Bear left|Bear right|Make a U-turn|Continue onto/);
   await expect(main).toContainText(/in \d+(\.\d)? (m|km)|now/);
+  const stepsButton = hud.getByRole('button', { name: 'Steps', exact: true });
+  await expect(stepsButton).toBeVisible();
   // The demo's arrival time is unchanged: 6:00 AM + 14 min = 6:14 AM.
-  await expect(page.getByTestId('ride-hud')).toHaveAttribute('data-arrival', '6:14 AM');
+  await expect(hud).toHaveAttribute('data-arrival', '6:14 AM');
 
   // Steps opens the full list with distances, and closes with one tap.
-  await page.getByRole('button', { name: 'Steps', exact: true }).click();
+  await stepsButton.click();
   const rows = page.getByTestId('direction-step');
   await expect(rows.first()).toBeVisible();
   expect(await rows.count()).toBeGreaterThan(5);

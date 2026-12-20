@@ -579,8 +579,4 @@ Every Dhundh number on this page comes from this project's own tests and data fi
 
 MIT, see [`LICENSE`](LICENSE). All project code was written after AWS Winter Hacks opened on 17 December 2026.
 
-<div align="center">
 
-**Your milk may come six minutes later. The chai can wait.**
-
-</div>
